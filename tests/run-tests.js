@@ -316,6 +316,19 @@ async function sellTests() {
     const b2 = boot(st2, { script: ON });
     check('Broken saved license does not crash the app', !b2.crash && b2.run('isPro()') === false, b2.crash ? String(b2.crash) : '');
   }
+  // Share card
+  {
+    const tr = [S3('c1', 100, []), S3('f1', -100, ['FOMO'])];
+    const off = boot(seed(tr));
+    const a = off.run("shareInfo('all')");
+    off.run("view='stats';render()");
+    check('Share card: total and biggest leak, button on Stats', a && a.total === 200 && a.top && a.top.tag === 'FOMO' && a.lines[0] === 'My trading mistakes cost me about $200.00 so far.' && a.lines[1] === 'Biggest leak: FOMO, about $200.00.' && off.app().includes('shareCard()'), JSON.stringify(a));
+    const free = boot(seed(tr), { script: ON });
+    const f = free.run("shareInfo('all')");
+    check('Share card on Free: total only, no tag breakdown', f && f.top === null && f.lines.length === 1, JSON.stringify(f));
+    const none = boot(seed([S3('c1', 100, [])]));
+    check('Share card: nothing to share without tagged losses', none.run("shareInfo('all')") === null, '');
+  }
   // Polar request shape
   {
     let seen = null;

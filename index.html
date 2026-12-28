@@ -89,7 +89,7 @@ const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
-const SELL={on:false,orgId:'',checkout:'',support:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
+const SELL={on:false,orgId:'',checkout:'',support:'',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
@@ -228,10 +228,43 @@ function costSec(){
     const head=m.total>0?`<div class="k">Mistakes cost you about</div><div class="v dn" style="font-size:28px">${money(m.total)}</div>`:`<div class="k">Your tagged trades did better than your clean ones by</div><div class="v up" style="font-size:28px">${money(-m.total)}</div>`;
     const basis=(m.clean.length?`Compared with your ${m.clean.length} clean trade${m.clean.length===1?'':'s'} (no mistake tags), which averaged ${money(m.base)}.${m.clean.length<5?' Small sample, so treat this as a rough guide.':''}`:'No clean trades in this period yet, so this compares with breaking even.')+' A trade with two tags splits its cost between them.';
     const rows=m.rows.map(o=>`<div class="card"><div class="row"><b>${esc(o.tag)}</b><b class="${o.cost>0?'dn':'up'}">${o.cost>0?money(-o.cost):'+'+money(-o.cost)}</b></div><div class="row mut" style="font-size:13px;margin-top:4px"><span>${o.n} trade${o.n===1?'':'s'} · ${Math.round(o.w/o.n*100)}% win</span><span>P&L ${money(o.p)}</span></div></div>`).join('');
-    body=`<div class="card">${head}<div class="mut" style="font-size:12px;margin-top:6px">${basis}</div></div>${rows}`;
-    if(!isPro())body=`<div class="card">${head}</div>${proNote('See which mistakes cost you the most')}`;
+    const sh=m.total>0?`<div class="acts" style="margin-top:8px"><button class="btn" onclick="shareCard()">Share as picture</button></div>`:'';
+    body=`<div class="card">${head}<div class="mut" style="font-size:12px;margin-top:6px">${basis}</div>${sh}</div>${rows}`;
+    if(!isPro())body=`<div class="card">${head}${sh}</div>${proNote('See which mistakes cost you the most')}`;
   }
   return `<div class="sec">What your mistakes cost</div>${tabs}${body}`;
+}
+// ---- Share card: a square picture of what mistakes cost, for posting. Money totals and the tag name only: no tickers, trades or dates.
+const RANGE_TXT={week:'this week',month:'this month',all:'so far'};
+function shareInfo(r){
+  const m=mistakeCost(r);if(!m.tagged.length||!(m.total>0))return null;
+  const top=isPro()?m.rows.find(o=>o.cost>0):null,when=RANGE_TXT[r]||'';
+  const lines=[`My trading mistakes cost me about ${money(m.total)} ${when}.`];
+  if(top)lines.push(`Biggest leak: ${top.tag}, about ${money(top.cost)}.`);
+  return{when,total:m.total,top:top?{tag:String(top.tag).slice(0,24),cost:top.cost}:null,lines};
+}
+function drawShare(info){
+  const c=document.createElement('canvas');c.width=c.height=1080;const g=c.getContext('2d');
+  const F='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+  g.fillStyle='#0e1013';g.fillRect(0,0,1080,1080);
+  g.fillStyle='#5b8cff';g.font='700 52px '+F;g.textAlign='left';g.fillText('TradeLeak',80,130);
+  g.fillStyle='#8b93a1';g.font='500 44px '+F;g.fillText('My trading mistakes cost me',80,360);
+  g.fillStyle='#ff6b60';g.font='800 150px '+F;g.fillText(money(info.total),80,520);
+  g.fillStyle='#eceef1';g.font='500 48px '+F;g.fillText(info.when,80,600);
+  if(info.top){g.fillStyle='#171a20';g.fillRect(80,680,920,150);g.fillStyle='#8b93a1';g.font='500 36px '+F;g.fillText('Biggest leak',120,740);
+    g.fillStyle='#eceef1';g.font='700 48px '+F;g.fillText(info.top.tag,120,800);g.fillStyle='#ff6b60';g.textAlign='right';g.fillText('-'+money(info.top.cost).replace('-',''),960,800);g.textAlign='left'}
+  g.fillStyle='#8b93a1';g.font='500 34px '+F;g.fillText('Find your leaks'+(SELL.site?': '+SELL.site:' with TradeLeak'),80,1000);
+  return c;
+}
+async function shareCard(){
+  const info=shareInfo(costRange);if(!info)return;
+  let blob=null;try{const c=drawShare(info);blob=await new Promise(res=>c.toBlob(res,'image/png'))}catch(e){}
+  if(!blob){alert('This browser could not make the picture.');return}
+  const name='tradeleak-'+today()+'.png',text=info.lines.join(' ')+(SELL.site?' '+SELL.site:'');
+  try{const file=new File([blob],name,{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],text});return}}
+  catch(e){if(e&&e.name==='AbortError')return}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+  catch(e){alert('This browser could not save the picture.')}
 }
 function setupSec(cl,card){
   if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
