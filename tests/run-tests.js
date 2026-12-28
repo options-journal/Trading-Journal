@@ -272,7 +272,7 @@ async function sellTests() {
     check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
     check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
   }
-  const ON = SCRIPT.replace("const SELL={on:false,orgId:''", "const SELL={on:true,orgId:'org-test'");
+  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
   const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   // On, no key: Free
   {
@@ -374,6 +374,29 @@ async function sellTests() {
     b.run(`$('#imp').value=${JSON.stringify(r.lines.join('\n'))};impAllow=new Set();previewImport();confirmImport()`);
     const t = b.run("S.trades.map(t=>[t.ticker,calc(t).closed,r2(calc(t).pnl)])");
     check('Any-broker CSV import end to end: SPY +$147.40', t.length === 1 && t[0][1] && t[0][2] === 147.4, JSON.stringify(t));
+  }
+  // Gumroad as the store
+  {
+    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='");
+    let seen = null;
+    const P = (over) => ({ success: true, purchase: Object.assign({ refunded: false, chargebacked: false, disputed: false, subscription_ended_at: null, subscription_cancelled_at: null, subscription_failed_at: null }, over || {}) });
+    const st = seed(trades); const before = st.get(KEY);
+    const g1 = boot(st, { script: GUM, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => P() }; } });
+    const r1 = await g1.run("checkKey('ABCD-1234')");
+    check('Gumroad: active membership key unlocks Pro', r1.ok === true && g1.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(r1));
+    check('Gumroad: request posts product_id and key, does not count a use', seen && seen.url === 'https://api.gumroad.com/v2/licenses/verify' && seen.o.method === 'POST' && seen.o.body === 'product_id=prod_test%3D%3D&license_key=ABCD-1234&increment_uses_count=false', seen && seen.o.body);
+    for (const [label, over] of [['cancelled', { subscription_cancelled_at: '2027-02-01T00:00:00Z' }], ['ended', { subscription_ended_at: '2027-02-01T00:00:00Z' }], ['failed to renew', { subscription_failed_at: '2027-02-01T00:00:00Z' }], ['refunded', { refunded: true }], ['charged back', { chargebacked: true }]]) {
+      const g = boot(st, { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => P(over) }) });
+      const r = await g.run("checkKey('ABCD-1234')");
+      check('Gumroad: ' + label + ' membership goes back to Free', r.ok === false && g.run('isPro()') === false, JSON.stringify(r));
+    }
+    const g404 = boot(st, { script: GUM, fetch: async () => ({ ok: false, status: 404, json: async () => ({ success: false, message: 'That license does not exist for the provided product.' }) }) });
+    const r404 = await g404.run("checkKey('WRONG')");
+    check('Gumroad: unknown key is refused', r404.ok === false && g404.run('isPro()') === false, JSON.stringify(r404));
+    const gOff = boot(st, { script: GUM, fetch: async () => { throw new Error('offline'); } });
+    gOff.run("lic={key:'ABCD-1234',ok:true,at:Date.now()};saveLic()");
+    const rOff = await gOff.run("checkKey('ABCD-1234')");
+    check('Gumroad: offline keeps the last good answer', rOff.ok === null && gOff.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(rOff));
   }
   // Polar request shape
   {

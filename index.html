@@ -89,7 +89,8 @@ const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
-const SELL={on:false,orgId:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
+// provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
+const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
@@ -97,12 +98,19 @@ const isPro=()=>!SELL.on||!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.of
 function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localStorage.removeItem(LIC)}catch(e){}}
 // Asks Polar whether a key is active. 200 + granted = Pro. 404/422 = not active (Polar revokes the key when a subscription ends).
 // Network trouble or a server error keeps the last answer, so being offline never locks a paying user out (for up to offlineDays).
+// Gumroad: a membership key is active unless the purchase was refunded or charged back, or the membership ended,
+// was cancelled or failed to renew (Gumroad sets those dates when access should stop, and clears them on renewal).
+const gumroadActive=j=>{const p=j&&j.purchase;return !!(j&&j.success&&p&&!p.refunded&&!p.chargebacked&&!p.disputed&&!p.subscription_ended_at&&!p.subscription_cancelled_at&&!p.subscription_failed_at)};
 async function checkKey(key){
   key=String(key||'').trim();if(!key)return{ok:false,msg:'Enter your license key.'};
-  let res;try{res=await fetch(SELL.api,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key,organization_id:SELL.orgId})})}
+  const gum=SELL.provider==='gumroad';
+  let res;try{res=gum
+    ?await fetch(SELL.gumroadApi,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:'product_id='+encodeURIComponent(SELL.gumroadProduct)+'&license_key='+encodeURIComponent(key)+'&increment_uses_count=false'})
+    :await fetch(SELL.api,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key,organization_id:SELL.orgId})})}
   catch(e){return{ok:null,msg:"Couldn't reach the license server. Check your connection and try again."}}
   let j=null;try{j=await res.json()}catch(e){}
-  if(res.ok&&j&&j.status==='granted'){lic={key,ok:true,at:Date.now()};saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}}
+  if(gum&&res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Pro again."}}
+  if(res.ok&&j&&(gum?gumroadActive(j):j.status==='granted')){lic={key,ok:true,at:Date.now()};saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}}
   if(res.status===404||res.status===422){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Pro again."}}
   return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
 }
