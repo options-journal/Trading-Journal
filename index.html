@@ -266,6 +266,48 @@ async function shareCard(){
   try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
   catch(e){alert('This browser could not save the picture.')}
 }
+// ---- Performance: equity curve (Free) plus profit factor, expectancy, drawdown, streaks and breakdowns (Pro) ----
+const dayDiff=(a,b)=>Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/864e5);
+function perfStats(cl){
+  const a=cl.filter(x=>closeDate(x.t)).slice().sort((u,w)=>closeDate(u.t).localeCompare(closeDate(w.t)));
+  const wins=a.filter(x=>x.c.pnl>0),loss=a.filter(x=>x.c.pnl<0);
+  const gw=r2(wins.reduce((q,x)=>q+x.c.pnl,0)),gl=r2(-loss.reduce((q,x)=>q+x.c.pnl,0));
+  let eq=0,peak=0,dd=0,cw=0,cl2=0,bw=0,bl=0;const curve=[];
+  a.forEach(x=>{eq=r2(eq+x.c.pnl);curve.push({d:closeDate(x.t),v:eq});peak=Math.max(peak,eq);dd=Math.max(dd,r2(peak-eq));
+    if(x.c.pnl>0){cw++;cl2=0;bw=Math.max(bw,cw)}else if(x.c.pnl<0){cl2++;cw=0;bl=Math.max(bl,cl2)}else{cw=0;cl2=0}});
+  const holds=a.filter(x=>DATE_RE.test(x.t.date||'')).map(x=>dayDiff(x.t.date,closeDate(x.t)));
+  return{n:a.length,net:eq,gw,gl,pf:gl>0?r2(gw/gl):(gw>0?Infinity:null),exp:a.length?r2(eq/a.length):0,
+    best:a.length?Math.max(...a.map(x=>x.c.pnl)):0,worst:a.length?Math.min(...a.map(x=>x.c.pnl)):0,
+    dd,bw,bl,hold:holds.length?r2(holds.reduce((q,v)=>q+v,0)/holds.length):null,curve};
+}
+const DTE_B=[['0DTE',0,0],['1-2 days',1,2],['3-7 days',3,7],['8-30 days',8,30],['31+ days',31,1e9]];
+const dteOf=t=>DATE_RE.test(t.date||'')&&DATE_RE.test(t.exp||'')?dayDiff(t.date,t.exp):null;
+const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function curveSvg(curve){
+  if(curve.length<2)return '<div class="mut" style="font-size:13px">Close a few more trades to see your equity curve.</div>';
+  const W=320,H=110,P=6,vs=[0,...curve.map(x=>x.v)],mn=Math.min(...vs),mx=Math.max(...vs),rg=mx-mn||1;
+  const X=i=>P+i*(W-2*P)/(curve.length),Y=v=>H-P-(v-mn)*(H-2*P)/rg;
+  const pts=[[X(0),Y(0)],...curve.map((x,i)=>[X(i+1),Y(x.v)])].map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+  const last=curve[curve.length-1].v;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Equity curve ending at ${money(last)}" style="display:block"><line x1="${P}" x2="${W-P}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--bd)" stroke-dasharray="3 3"/><polyline fill="none" stroke="${last>=0?'var(--up)':'var(--dn)'}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/></svg>`;
+}
+function perfSec(cl,card){
+  const p=perfStats(cl);
+  const head=`<div class="sec">Performance</div><div class="card"><div class="row"><b>Equity curve</b><b class="${cls(p.net)}">${p.n?money(p.net):'–'}</b></div><div style="margin-top:8px">${curveSvg(p.curve)}</div><div class="mut" style="font-size:12px">Running realized P&L, one point per closed trade.</div></div>`;
+  if(!p.n)return head;
+  if(!isPro())return head+proNote('Profit factor, drawdown, streaks, results by days to expiration');
+  const pf=p.pf===Infinity?'∞':p.pf==null?'–':p.pf.toFixed(2);
+  const k=(l,v,c)=>`<div class="card"><div class="k">${l}</div><div class="v ${c||''}">${v}</div></div>`;
+  const grid=`<div class="grid">${k('Profit factor',pf,p.pf>=1?'up':p.pf!=null?'dn':'')}${k('Expectancy / trade',money(p.exp),cls(p.exp))}${k('Biggest win',money(p.best),'up')}${k('Biggest loss',money(p.worst),'dn')}${k('Max drawdown',p.dd?money(-p.dd):'$0.00',p.dd?'dn':'')}${k('Avg days held',p.hold==null?'–':p.hold)}${k('Longest win streak',p.bw)}${k('Longest loss streak',p.bl)}</div>`;
+  const dte=DTE_B.map(([l,lo,hi])=>({l,a:cl.filter(x=>{const d=dteOf(x.t);return d!=null&&d>=lo&&d<=hi})})).filter(o=>o.a.length);
+  const tk={};cl.forEach(x=>(tk[x.t.ticker]=tk[x.t.ticker]||[]).push(x));
+  const tks=Object.entries(tk).map(([t,a])=>({t,a,p:stat(a).p})).sort((u,w)=>w.p-u.p);
+  const tkShow=tks.length>6?tks.slice(0,3).concat(tks.slice(-3)):tks;
+  const wd=[1,2,3,4,5].map(i=>({l:WD[i],a:cl.filter(x=>DATE_RE.test(x.t.date||'')&&new Date(x.t.date+'T12:00').getDay()===i)})).filter(o=>o.a.length);
+  return head+grid+(dte.length?`<div class="sec">By days to expiration <span class="mut" style="font-weight:400;font-size:12px">(at entry)</span></div>${dte.map(o=>card(o.l,o.a)).join('')}`:'')
+    +`<div class="sec">By ticker <span class="mut" style="font-weight:400;font-size:12px">(${tks.length>6?'best 3 and worst 3':'best first'})</span></div>${tkShow.map(o=>card(esc(o.t),o.a)).join('')}`
+    +(wd.length?`<div class="sec">By weekday <span class="mut" style="font-weight:400;font-size:12px">(entry day)</span></div>${wd.map(o=>card(o.l,o.a)).join('')}`:'');
+}
 function setupSec(cl,card){
   if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
   const ss=allSetups().map(x=>({x,a:cl.filter(y=>y.t.setup===x)})).filter(o=>o.a.length).sort((u,w)=>stat(w.a).p-stat(u.a).p);
@@ -343,6 +385,65 @@ function robinhoodToLines(text,skip){
   });
   out.forEach((x,i)=>x.i=i);out.sort((a,b)=>a.d.localeCompare(b.d)||a.i-b.i);
   return{lines:out.map(x=>[x.a,x.tk,x.strike,x.ty,x.exp,x.q,x.pr,x.f,x.d].join(', ')),sk,opt,skipped:{days:skipped.days.size,rows:skipped.rows}};
+}
+// ---- Any broker's CSV (beta): pick the columns, options are read from the description or symbol ----
+const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+const y4=y=>{y=+y;return y<100?2000+y:y};
+function anyDate(s){s=String(s||'').trim();let m;
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
+  if(m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))return y4(m[3])+'-'+pad(+m[1])+'-'+pad(+m[2]);
+  if((m=s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})/))&&MON[m[1].toLowerCase()])return m[3]+'-'+pad(MON[m[1].toLowerCase()])+'-'+pad(+m[2]);
+  return ''}
+// Reads an option from text like "SPY 251219C00600000" (OCC), "SPY 12/19/2025 600.00 C", "SPY Dec 19 2025 600 Call" or "SPY 19 DEC 25 600 CALL".
+function parseOpt(s){s=String(s||'').toUpperCase().replace(/\s+/g,' ').trim();let m;
+  if(m=s.match(/\b([A-Z]{1,6})\s*(\d{2})(\d{2})(\d{2})([CP])(\d{8})\b/))return{tk:m[1],exp:'20'+m[2]+'-'+m[3]+'-'+m[4],ty:m[5]==='C'?'CALL':'PUT',strike:+m[6]/1000};
+  if(m=s.match(/\b([A-Z]{1,6})\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))return{tk:m[1],exp:y4(m[4])+'-'+pad(+m[2])+'-'+pad(+m[3]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  if((m=s.match(/\b([A-Z]{1,6})\s+([A-Z]{3})\s+(\d{1,2}),?\s+(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))&&MON[m[2].toLowerCase()])return{tk:m[1],exp:y4(m[4])+'-'+pad(MON[m[2].toLowerCase()])+'-'+pad(+m[3]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  if((m=s.match(/\b([A-Z]{1,6})\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))&&MON[m[3].toLowerCase()])return{tk:m[1],exp:y4(m[4])+'-'+pad(MON[m[3].toLowerCase()])+'-'+pad(+m[2]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  return null}
+function actOf(s){s=String(s||'').toUpperCase();
+  if(/SELL TO OPEN|BUY TO CLOSE|\bSTO\b|\bBTC\b/.test(s))return 'short';
+  if(/EXPIR/.test(s))return 'EXP';
+  if(/BUY|BOUGHT|\bBTO\b/.test(s))return 'BUY';
+  if(/SELL|SOLD|\bSTC\b/.test(s))return 'SELL';
+  return ''}
+const GEN_F=[['date','Trade date',/^(trade |activity |run |transaction )?date|^date$|time/],['act','Buy / sell (action)',/action|side|type|trans|activity/],['sym','Option symbol or description',/symbol|description|instrument|security|contract/],['qty','Quantity',/qty|quantity|contracts|shares/],['price','Price',/price|fill/],['fees','Fees (optional)',/fee|commission/]];
+function genGuess(h){const used=new Set(),g={};GEN_F.forEach(([k,,re])=>{const i=h.findIndex((x,j)=>!used.has(j)&&re.test(x.trim().toLowerCase()));g[k]=i;if(i>=0)used.add(i)});return g}
+function genericToLines(text,map){
+  const rows=parseCSV(String(text||'').replace(/^\uFEFF/,''));if(rows.length<2)return{err:'The file has no rows.'};
+  const out=[],sk={short:0,other:0,stock:0};
+  rows.slice(1).forEach(r=>{
+    const g=k=>map[k]>=0?String(r[map[k]]||''):'';
+    const o=parseOpt(g('sym'))||parseOpt(g('act')+' '+g('sym'));
+    if(!o){sk.stock++;return}
+    let a=actOf(g('act'));if(!a)a=actOf(g('sym'));
+    if(a==='short'){sk.short++;return}
+    const date=anyDate(g('date')),qty=Math.abs(csvNum(g('qty'))),pr=a==='EXP'?0:Math.abs(csvNum(g('price'))),fee=map.fees>=0?Math.abs(csvNum(g('fees')))||0:0;
+    if(!date||!(qty>0)||!a||isNaN(pr)){sk.other++;return}
+    out.push({d:date,o:a==='BUY'?0:1,line:[a==='EXP'?'SELL':a,o.tk,o.strike,o.ty,o.exp,qty,pr,r2(fee),date].join(', ')});
+  });
+  out.forEach((x,i)=>x.i=i);out.sort((u,w)=>u.d.localeCompare(w.d)||u.o-w.o||u.i-w.i);
+  return{lines:out.map(x=>x.line),sk};
+}
+let genText='',genHead=[];
+function genFile(inp){
+  if(!isPro()){planSheet();return}
+  const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();
+  rd.onload=()=>{genText=String(rd.result||'');const rows=parseCSV(genText.replace(/^\uFEFF/,''));genHead=rows[0]||[];genMapUI()};
+  rd.readAsText(f);inp.value='';
+}
+function genMapUI(){
+  const g=genGuess(genHead),opts=sel=>'<option value="-1">(none)</option>'+genHead.map((h,i)=>`<option value="${i}"${sel===i?' selected':''}>${esc(h)}</option>`).join('');
+  $('#imr').innerHTML=`<div class="card"><b>Match your file's columns</b><div class="mut" style="font-size:12px;margin-top:2px">We guessed from the headers. Fix any that look wrong, then read the file.</div>${GEN_F.map(([k,l])=>`<label>${l}</label><select id="gm_${k}" class="btn" style="width:100%;text-align:left">${opts(g[k])}</select>`).join('')}<div class="acts"><button class="btn p" onclick="genRun()">Read file</button></div></div>`;
+}
+function genRun(){
+  const map={};GEN_F.forEach(([k])=>map[k]=parseInt($('#gm_'+k).value,10));
+  if(map.date<0||map.sym<0||map.qty<0||map.price<0){$('#imr').insertAdjacentHTML('afterbegin','<div class="card dn">Pick at least the date, symbol, quantity and price columns.</div>');return}
+  const r=genericToLines(genText,map);
+  if(r.err){$('#imr').innerHTML='<div class="card dn">'+esc(r.err)+'</div>';return}
+  if(!r.lines.length){$('#imr').insertAdjacentHTML('afterbegin',`<div class="card">No options buys or sells found. ${r.sk.stock} row(s) had no option symbol we could read${r.sk.short?', '+r.sk.short+' were short options (not supported yet)':''}.</div>`);return}
+  $('#imp').value=r.lines.join('\n');impAllow=new Set();previewImport();
+  $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>File read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below. Check the preview before saving.${r.sk.stock?' Skipped '+r.sk.stock+' non-option row(s).':''}${r.sk.short?' Skipped '+r.sk.short+' short-option row(s).':''}${r.sk.other?' Skipped '+r.sk.other+' row(s) we could not read.':''}</div>`);
 }
 let rhText='',rhSkip=true;
 const journalDays=()=>{const d=new Set();S.trades.forEach(t=>{if(t.date)d.add(t.date);t.sells.forEach(x=>d.add(x.date))});return d};
@@ -440,6 +541,7 @@ function statsView(){
   if(anyF)disc+=dcard('Days you followed your plan',gd(k=>noteOf(k).followed===1))+dcard('Days you broke your plan',gd(k=>noteOf(k).followed===-1));
   return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="card"><div class="row"><b>Rules & goals</b><button class="btn" onclick="rulesForm()">Edit</button></div><div class="mut" style="font-size:13px;margin-top:6px">${rtxt}</div></div>
+  ${perfSec(cl,card)}
   ${costSec()}
   <div class="sec">Time of day <span class="mut" style="font-weight:400;font-size:12px">(closed trades, by entry time ET)</span></div>
   ${card('☀️ Before 12 PM',am)}${card('🌙 12 PM or later',pm)}${na.length?card('No entry time logged',na,'add a time'):''}
@@ -470,6 +572,7 @@ function home(){
   if(view==='cal')return calView();if(view==='stats')return statsView();
   const ap=a=>a.length?a.reduce((q,x)=>q+x.c.pct,0)/a.length:null,pf=n=>n==null?'–':(n>0?'+':'')+n.toFixed(1)+'%';
   return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  ${sampleBar()}
   <div class="grid">
    <div class="card"><div class="k">Realized P&L</div><div class="v ${cls(total)}">${money(total)}</div></div>
    <div class="card"><div class="k">Win rate (${closed.length} closed${even.length?', '+even.length+' even':''})</div><div class="v">${wr}</div></div>
@@ -485,7 +588,7 @@ function home(){
   <div class="tabs">${['all','open','closed'].map(f=>`<button class="tab ${flt===f?'on':''}" onclick="flt='${f}';render()">${f[0].toUpperCase()+f.slice(1)}${f==='open'?' ('+open.length+')':''}</button>`).join('')}</div>
   ${list.length?list.map(({t,c})=>`<div class="card item" onclick="cur='${t.id}';render();scrollTo(0,0)">
    <div class="row"><b>${title(t)}</b><span class="${cls(c.pnl)}" style="white-space:nowrap"><b>${c.sold?money(c.pnl):'Open'}</b>${c.sold?` <span style="font-size:13px">${c.pct>0?'+':''}${c.pct.toFixed(1)}%</span>`:''}</span></div>
-   <div class="row mut" style="font-size:13px;margin-top:4px"><span>Exp ${fd(t.exp)} · ${t.qty}x @ $${t.entry}${t.setup?' · '+esc(t.setup):''}</span><span${pastExp(t,c)?' class="dn"':''}>${c.closed?'Closed':(pastExp(t,c)?'\u26a0 past exp \u00b7 ':'')+c.rem+' of '+t.qty+' left'}</span></div>${((t.tags&&t.tags.length)||t.plan)?`<div class="mut" style="margin-top:4px;font-size:12px">${t.plan===1?'✅ ':t.plan===-1?'❌ ':''}${(t.tags||[]).map(esc).join(' · ')}</div>`:''}</div>`).join(''):`<div class="empty">No trades yet.<br>Tap + to log your first one.</div>`}
+   <div class="row mut" style="font-size:13px;margin-top:4px"><span>Exp ${fd(t.exp)} · ${t.qty}x @ $${t.entry}${t.setup?' · '+esc(t.setup):''}</span><span${pastExp(t,c)?' class="dn"':''}>${c.closed?'Closed':(pastExp(t,c)?'\u26a0 past exp \u00b7 ':'')+c.rem+' of '+t.qty+' left'}</span></div>${((t.tags&&t.tags.length)||t.plan)?`<div class="mut" style="margin-top:4px;font-size:12px">${t.plan===1?'✅ ':t.plan===-1?'❌ ':''}${(t.tags||[]).map(esc).join(' · ')}</div>`:''}</div>`).join(''):`${S.trades.length?'<div class="empty">No trades in this list.</div>':welcomeCard()}`}
   <button class="fab" onclick="tradeForm()">+</button>`;
 }
 function detail(t){
@@ -593,7 +696,9 @@ function dataSheet(){
   <textarea id="imp" rows="5" style="font-size:13px" oninput="impAllow=new Set();$('#imr').innerHTML=''" placeholder="BUY, NVDA, 237.5, CALL, 2026-10-05, 15, 0.84, 0.60, 2026-10-05"></textarea>
   <div class="mut" style="font-size:12px;margin-top:4px">Order: action, ticker, strike, call/put, expiration, contracts, price, fees, date, time (optional, ET like 09:54). Sells attach to the matching open trade. A TIME line adds an entry time to a buy you already imported.</div>
   ${isPro()?`<label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
-  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>`:`<div style="margin-top:14px">${proNote('Import a Robinhood report')}</div>`}
+  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>
+  <label style="margin-top:14px">Or import any broker's CSV (beta)</label><input type="file" accept=".csv,text/csv" onchange="genFile(this)">
+  <div class="mut" style="font-size:12px;margin-top:4px">Webull, Schwab, Fidelity, E*TRADE, tastytrade, Interactive Brokers and others: export your trade history as CSV, then match the columns.</div>`:`<div style="margin-top:14px">${proNote('Import a Robinhood report or any broker CSV')}</div>`}
   <div class="acts"><button class="btn p" onclick="previewImport()">Preview import</button>${hasUndoImport()?'<button class="btn" onclick="undoImport()">Undo last import</button>':''}</div><div id="imr" style="margin-top:8px"></div>
   <hr style="border:0;border-top:1px solid var(--bd);margin:18px 0">
   <b>Backup</b><div class="mut" style="font-size:12px">Save a backup file (to Files, iCloud Drive or email it to yourself), or copy it as text.${S.lastBackup?' Last backup: '+new Date(S.lastBackup).toLocaleDateString()+'.':''}</div>
@@ -722,6 +827,30 @@ function planSheet(){
 async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;$('#lkm').textContent=r.msg;if(r.ok)render()}
 function removeKey(){lic=null;saveLic();closeSheet();render()}
 if(SELL.on){recheck();if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}
+// ---- First run: welcome card and removable sample trades (ids start with "smp", so clearing never touches real trades) ----
+function sampleTrades(){
+  const T=(id,tk,ty,st,exp,qty,en,fe,dt,tm,sells,tags,setup)=>({id:'smp'+id,ticker:tk,type:ty,strike:st,exp,qty,entry:en,fees:fe,date:dt,time:tm,tags:tags||[],plan:0,notes:'',setup:setup||'',sells:sells.map((x,i)=>({id:'smp'+id+'s'+i,qty:x[0],price:x[1],date:x[2],fees:x[3]}))});
+  const base=[
+    T('1','AAPL','call',230,-1,2,1.5,1.3,-4,'09:45',[[2,2.25,-3,1.3]],[],'Breakout'),
+    T('2','TSLA','put',300,-1,5,0.8,3.25,-3,'13:10',[[5,0.35,-2,3.25]],['FOMO'],'Momentum'),
+    T('3','NVDA','call',190,6,10,1.0,6.5,-2,'10:05',[[4,1.5,-1,2.6],[6,0.7,0,3.9]],['Held too long'],'Pullback'),
+    T('4','SPY','call',600,20,10,2.0,6.5,-1,'11:30',[[3,3.0,0,1.95]],[],'Breakout'),
+    T('5','AMD','call',150,-8,3,0.5,1.95,-12,'14:20',[[3,0,-8,0]],['Chased'],'Momentum'),
+    T('6','META','put',580,-1,4,1.2,2.6,-4,'09:35',[[2,2.0,-3,1.3],[2,0,-1,0]],[],'Reversal'),
+    T('7','QQQ','call',520,0,1,1.0,0.65,0,'15:00',[[1,1.0,0,0.65]],['Revenge'],'Momentum'),
+    T('8','PLTR','call',60,-1,3,0.07,0,-2,'',[[3,0.1,-1,0]],[],'Pullback')];
+  const d0=new Date();d0.setHours(12,0,0,0);const at=n=>{const d=new Date(d0);d.setDate(d.getDate()+n);return ymd(d)};
+  base.forEach(t=>{t.exp=at(t.exp);t.date=at(t.date);t.sells.forEach(x=>x.date=at(x.date))});
+  return base;
+}
+const hasSample=()=>S.trades.some(t=>String(t.id).startsWith('smp'));
+function trySample(){if(S.trades.length)return;S.trades=sampleTrades();save();render()}
+function clearSample(){S.trades=S.trades.filter(t=>!String(t.id).startsWith('smp'));save();cur=null;render()}
+function welcomeCard(){return `<div class="card" style="padding:16px"><b style="font-size:18px">Welcome to TradeLeak</b><div class="mut" style="font-size:14px;margin-top:4px">Log each options trade, tag what went wrong, and see in dollars which habits cost you money.</div>
+  <ol style="margin:12px 0 0;padding-left:20px;font-size:14px;line-height:1.7"><li>Log a trade with the <b>+</b> button (about 20 seconds)</li><li>Tag any mistake: FOMO, Revenge, Chased...</li><li>Open <b>Stats</b> to see what each mistake cost</li></ol>
+  <div class="acts"><button class="btn p" onclick="tradeForm()">Log my first trade</button><button class="btn" onclick="dataSheet()">Import trades</button><button class="btn" onclick="trySample()">Try sample trades</button></div>
+  <div class="mut" style="font-size:12px;margin-top:10px">Your trades stay on this device. Sample trades can be cleared with one tap.</div></div>`}
+const sampleBar=()=>hasSample()?`<div class="card warn"><div class="row"><span style="font-size:14px"><b>These are sample trades.</b> Look around, then clear them and log your own.</span><button class="btn" onclick="clearSample()">Clear sample</button></div></div>`:'';
 function loadSample(){
   if(!DEV)return;
   if(S.trades.length&&!confirm('Replace the test data in this TEST COPY with sample trades?'))return;

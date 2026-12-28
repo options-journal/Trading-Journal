@@ -329,6 +329,51 @@ async function sellTests() {
     const none = boot(seed([S3('c1', 100, [])]));
     check('Share card: nothing to share without tagged losses', none.run("shareInfo('all')") === null, '');
   }
+  // Performance analytics
+  {
+    const P = (id, d, pnl, exp) => T({ id, qty: 1, entry: 1, fees: 0, date: d, exp: exp || d, tags: [], sells: [{ id: id + 's', qty: 1, price: 1 + pnl / 100, fees: 0, date: d }] });
+    const b = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50), P('c', '2026-11-18', -30), P('d', '2026-11-19', 200, '2026-11-26')]));
+    const p = b.run("perfStats(S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed))");
+    check('Performance: profit factor 3.75, expectancy $55, drawdown $80, streaks', p.pf === 3.75 && p.exp === 55 && p.dd === 80 && p.bw === 1 && p.bl === 2 && p.best === 200 && p.worst === -50 && p.net === 220, JSON.stringify({ pf: p.pf, exp: p.exp, dd: p.dd, bw: p.bw, bl: p.bl }));
+    b.run("view='stats';render()");
+    check('Performance on Stats: equity curve, DTE, ticker and weekday sections', b.app().includes('Equity curve') && b.app().includes('<polyline') && b.app().includes('By days to expiration') && b.app().includes('0DTE') && b.app().includes('3-7 days') && b.app().includes('By ticker') && b.app().includes('By weekday'), '');
+    const f = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50)]), { script: ON });
+    f.run("view='stats';render()");
+    check('Free: equity curve shown, advanced performance locked', f.app().includes('<polyline') && !f.app().includes('Profit factor</div>') && f.app().includes('Profit factor, drawdown'), '');
+  }
+  // First run: welcome card and sample trades
+  {
+    const st = new Map(); const b = boot(st);
+    b.run("view='trades';render()");
+    check('Empty journal shows the welcome card', b.app().includes('Welcome to TradeLeak') && b.app().includes('trySample()'), '');
+    b.run('trySample()');
+    const n = JSON.parse(st.get(KEY)).trades.length;
+    check('Sample trades load and show a clear banner', n === 8 && b.app().includes('These are sample trades'), String(n));
+    b.run("S.trades.push({id:'real9',ticker:'MINE',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save();clearSample()");
+    const left = JSON.parse(st.get(KEY)).trades.map((t) => t.id);
+    check('Clear sample removes only sample trades', left.length === 1 && left[0] === 'real9' && !b.app().includes('These are sample trades'), JSON.stringify(left));
+    const b2 = boot(seed([T({ id: 'r1', qty: 1, entry: 1, fees: 0, sells: [] })]));
+    b2.run('trySample()');
+    check('Sample never loads over real trades', b2.run('S.trades.length') === 1, '');
+  }
+  // Any-broker CSV import
+  {
+    const b = boot(new Map());
+    const po = (x) => JSON.stringify(b.run(`parseOpt(${JSON.stringify(x)})`));
+    check('Option text parsed: OCC, M/D/YYYY, Mon D YYYY, D MON YY',
+      po('SPY   251219C00600000') === JSON.stringify({ tk: 'SPY', exp: '2025-12-19', ty: 'CALL', strike: 600 }) &&
+      po('QQQ 12/05/2026 512.50 P') === JSON.stringify({ tk: 'QQQ', exp: '2026-12-05', ty: 'PUT', strike: 512.5 }) &&
+      po('AAPL Dec 19 2026 230 Call') === JSON.stringify({ tk: 'AAPL', exp: '2026-12-19', ty: 'CALL', strike: 230 }) &&
+      po('NVDA 19 DEC 26 190 CALL') === JSON.stringify({ tk: 'NVDA', exp: '2026-12-19', ty: 'CALL', strike: 190 }) &&
+      po('AAPL') === 'null', [po('SPY   251219C00600000'), po('AAPL Dec 19 2026 230 Call')].join(' '));
+    const csv = ['Date,Action,Symbol,Quantity,Price,Fees & Comm', '11/20/2026,Buy to Open,SPY 12/19/2026 600.00 C,2,1.50,1.30', '11/21/2026,Sell to Close,SPY 12/19/2026 600.00 C,2,2.25,1.30', '11/21/2026,Buy,AAPL,10,230,0', '11/21/2026,Sell to Open,QQQ 12/19/2026 500 P,1,3,0.65'].join('\n');
+    const g = b.run(`genGuess(${JSON.stringify(['Date', 'Action', 'Symbol', 'Quantity', 'Price', 'Fees & Comm'])})`);
+    const r = b.run(`genericToLines(${JSON.stringify(csv)}, ${JSON.stringify(g)})`);
+    check('Any-broker CSV: columns guessed, options read, stock and short skipped', g.date === 0 && g.act === 1 && g.sym === 2 && g.qty === 3 && g.price === 4 && g.fees === 5 && r.lines.length === 2 && r.lines[0] === 'BUY, SPY, 600, CALL, 2026-12-19, 2, 1.5, 1.3, 2026-11-20' && r.lines[1] === 'SELL, SPY, 600, CALL, 2026-12-19, 2, 2.25, 1.3, 2026-11-21' && r.sk.stock === 1 && r.sk.short === 1, JSON.stringify(r));
+    b.run(`$('#imp').value=${JSON.stringify(r.lines.join('\n'))};impAllow=new Set();previewImport();confirmImport()`);
+    const t = b.run("S.trades.map(t=>[t.ticker,calc(t).closed,r2(calc(t).pnl)])");
+    check('Any-broker CSV import end to end: SPY +$147.40', t.length === 1 && t[0][1] && t[0][2] === 147.4, JSON.stringify(t));
+  }
   // Polar request shape
   {
     let seen = null;
