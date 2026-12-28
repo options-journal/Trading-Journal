@@ -21,11 +21,15 @@ const click = (sel, txt) => { const el = [...d.querySelectorAll(sel)].find((e) =
     ok('stored under real key only', !!w.localStorage.getItem('optjournal.v1'));
     click('button.tab', 'Stats');
     const st = d.querySelector('#app').innerHTML;
-    ok('stats: equity curve svg rendered', !!d.querySelector('#app svg polyline'));
-    ok('stats: mistake cost report', st.includes('Mistakes cost you about'));
-    if (!sellOn) ok('stats: profit factor + DTE breakdown (owner copy = everything unlocked)', st.includes('Profit factor') && st.includes('By days to expiration'));
-    else ok('stats: Free locks profit factor', !st.includes('>Profit factor<') && st.includes('See Pro'));
-    click('button.tab', 'Calendar'); ok('calendar renders', d.querySelectorAll('#app .day').length >= 28);
+    if (!sellOn) {
+      ok('stats: equity curve svg rendered', !!d.querySelector('#app svg polyline'));
+      ok('stats: mistake cost report', st.includes('Mistakes cost you about'));
+      ok('stats: profit factor + DTE breakdown (owner copy = everything unlocked)', st.includes('Profit factor') && st.includes('By days to expiration'));
+      click('button.tab', 'Calendar'); ok('calendar renders', d.querySelectorAll('#app .day').length >= 28);
+    } else {
+      ok('Free: Stats is a Pro page with the mistake total hook', st.includes('Stats is part of TradeLeak Pro') && st.includes('This month your tagged mistakes'));
+      click('button.tab', 'Calendar'); ok('Free: Calendar is a Pro page', d.querySelector('#app').textContent.includes('Calendar is part of TradeLeak Pro'));
+    }
     click('button.tab', 'Trades'); click('#app .card.item'); ok('trade detail opens', d.querySelector('#app').textContent.includes('Sales'));
     click('button.back');
     click('button.fab'); ok('new trade form opens', !!d.querySelector('#f_tk'));
@@ -44,7 +48,8 @@ const click = (sel, txt) => { const el = [...d.querySelectorAll(sel)].find((e) =
       click('button', 'Free'); ok('plan sheet opens', d.querySelector('#modal').textContent.includes('Your plan: Free'));
       d.querySelector('#lk').value = 'KEY-1'; click('#modal button', 'Check key'); await new Promise((r) => setTimeout(r, 20));
       ok('valid key unlocks Pro', d.querySelector('#lkm').textContent.includes('Pro is active') && w.eval('isPro()') === true);
-      w.eval('closeSheet()'); click('button.tab', 'Stats'); ok('Pro stats unlocked after key (no See Pro notes left)', !d.querySelector('#app').innerHTML.includes('See Pro'));
+      w.eval('closeSheet()'); click('button.tab', 'Stats'); ok('Pro stats unlocked after key (no See Pro notes left)', !d.querySelector('#app').innerHTML.includes('See Pro') && d.querySelector('#app').innerHTML.includes('Time of day'));
+      click('button.tab', 'Calendar'); ok('Pro calendar unlocked after key', d.querySelectorAll('#app .day').length >= 28); click('button.tab', 'Trades');
     }
     // generic CSV mapping UI through the real DOM
     if (!sellOn || w.eval('isPro()')) {

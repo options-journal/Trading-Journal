@@ -89,7 +89,7 @@ const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
-const SELL={on:false,orgId:'',checkout:'',support:'',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
+const SELL={on:false,orgId:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
@@ -308,6 +308,14 @@ function perfSec(cl,card){
     +`<div class="sec">By ticker <span class="mut" style="font-weight:400;font-size:12px">(${tks.length>6?'best 3 and worst 3':'best first'})</span></div>${tkShow.map(o=>card(esc(o.t),o.a)).join('')}`
     +(wd.length?`<div class="sec">By weekday <span class="mut" style="font-weight:400;font-size:12px">(entry day)</span></div>${wd.map(o=>card(o.l,o.a)).join('')}`:'');
 }
+// ---- Free plan: Calendar and Stats are Pro. Free sees what it's missing, with this month's mistake total as the hook.
+function proPage(v){
+  const hdr=`<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}`;
+  const m=mistakeCost('month');
+  const hook=m.total>0?`<div class="card"><div class="k">This month your tagged mistakes cost you about</div><div class="v dn" style="font-size:28px">${money(m.total)}</div><div class="acts" style="margin-top:8px"><button class="btn" onclick="costRange='month';shareCard()">Share as picture</button></div></div>`:'';
+  const what=v==='cal'?['A calendar of green and red days','A daily journal: notes, mood and whether you followed your plan','Red flags on days you broke a rule']:['Which mistake costs you the most, this week, month and all time','Equity curve, profit factor, drawdown and streaks','Results by setup, time of day, days to expiration, ticker and weekday','Daily loss and trade limits with a warning before you trade'];
+  return hdr+hook+`<div class="card"><b style="font-size:18px">${v==='cal'?'Calendar':'Stats'} is part of TradeLeak Pro</b><ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.7">${what.map(x=>`<li>${x}</li>`).join('')}</ul><div class="acts"><button class="btn p" onclick="planSheet()">See Pro</button></div><div class="mut" style="font-size:12px;margin-top:8px">Every trade you log on Free stays yours, and Pro shows all of it the moment you upgrade.</div></div>`;
+}
 function setupSec(cl,card){
   if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
   const ss=allSetups().map(x=>({x,a:cl.filter(y=>y.t.setup===x)})).filter(o=>o.a.length).sort((u,w)=>stat(w.a).p-stat(u.a).p);
@@ -467,6 +475,7 @@ function rhFile(inp){
 }
 function vsw(){return `<div class="vsw">${[['trades','Trades'],['cal','Calendar'],['stats','Stats']].map(([v,l])=>`<button class="tab ${view===v?'on':''}" onclick="view='${v}';render()">${l}</button>`).join('')}</div>`}
 function calView(){
+  if(!isPro())return proPage('cal');
   const map={};
   S.trades.forEach(t=>t.sells.forEach(s=>{const e=map[s.date]=map[s.date]||{pnl:0,items:[]};const p=sellPnl(t,s);e.pnl+=p;e.items.push({t,s,p})}));
   const cnt={};S.trades.forEach(t=>{if(t.date)cnt[t.date]=(cnt[t.date]||0)+1});
@@ -522,6 +531,7 @@ function tagChips(){return allTags().map((x,i)=>`<button class="chip ${ftags.inc
 function togTag(i){const x=allTags()[i],j=ftags.indexOf(x);j<0?ftags.push(x):ftags.splice(j,1);$('#tagbox').innerHTML=tagChips()}
 function newTag(){const n=(prompt('New tag name')||'').trim();if(!n)return;S.customTags=S.customTags||[];if(!allTags().includes(n)){S.customTags.push(n);save()}if(!ftags.includes(n))ftags.push(n);$('#tagbox').innerHTML=tagChips()}
 function statsView(){
+  if(!isPro())return proPage('stats');
   const cl=S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed);
   const di=dayInfo(),r=RULES(),noteOf=k=>(S.notes||{})[k]||{};
   const card=(label,a,sub)=>{const q=stat(a);return `<div class="card"><div class="row"><b>${label}</b><b class="${cls(q.p)}">${a.length?money(q.p):'–'}</b></div><div class="row mut" style="font-size:13px;margin-top:4px"><span>${q.n} trade${q.n===1?'':'s'}${a.length?' · '+Math.round(q.wr)+'% win':''}</span><span>${a.length?(q.pc>0?'+':'')+q.pc.toFixed(1)+'% avg':(sub||'')}</span></div></div>`};
@@ -818,7 +828,7 @@ function undoRestore(){
 function planSheet(){
   const pro=isPro(),k=lic&&lic.key?lic.key:'';
   sheet(`<h1>Your plan: ${pro?'Pro':'Free'}</h1>
-  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade, the calendar, basic stats, mistake tags and backups. Pro adds the full mistake-cost report, stats by setup, Robinhood import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
+  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Pro adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
   <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
   <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>

@@ -284,7 +284,8 @@ async function sellTests() {
     b.run('dataSheet()'); const data = b.els['#modal'].innerHTML;
     check('Selling on, no key: Free plan button shown', b.run('isPro()') === false && home.includes('planSheet()') && home.includes('>Free<'), '');
     check('Free: weekly card and daily-limit card hidden', !/This week<\/b>/.test(home) && !/Daily limit reached/.test(home), '');
-    check('Free: mistake-cost total shown, per-tag rows and setups locked', /Mistakes cost you about/.test(stats) && !stats.includes('% win</span><span>P&L') && stats.includes('See which mistakes cost you the most') && stats.includes('See which setups make you money'), '');
+    check('Free: Stats is a Pro page with this month\'s mistake total as the hook', stats.includes('Stats is part of TradeLeak Pro') && stats.includes('This month your tagged mistakes cost you about') && !stats.includes('Time of day') && !stats.includes('% win</span><span>P&L'), '');
+    b.run("view='cal';render()"); check('Free: Calendar is a Pro page', b.app().includes('Calendar is part of TradeLeak Pro') && !b.app().includes('class="day'), '');
     check('Free: Robinhood import locked, paste import and backup still there', !data.includes('rhFile(this)') && data.includes('Import a Robinhood report') && data.includes('downloadBackup()') && data.includes('previewImport()'), '');
     b.run("S.trades.push({id:'n1',ticker:'NEW',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save()");
     check('Free: logging trades still saves to the journal', JSON.parse(st.get(KEY)).trades.length === 3 && st.get(KEY) !== before, '');
@@ -339,7 +340,7 @@ async function sellTests() {
     check('Performance on Stats: equity curve, DTE, ticker and weekday sections', b.app().includes('Equity curve') && b.app().includes('<polyline') && b.app().includes('By days to expiration') && b.app().includes('0DTE') && b.app().includes('3-7 days') && b.app().includes('By ticker') && b.app().includes('By weekday'), '');
     const f = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50)]), { script: ON });
     f.run("view='stats';render()");
-    check('Free: equity curve shown, advanced performance locked', f.app().includes('<polyline') && !f.app().includes('Profit factor</div>') && f.app().includes('Profit factor, drawdown'), '');
+    check('Free: advanced performance locked with Stats', !f.app().includes('<polyline') && f.app().includes('Stats is part of TradeLeak Pro'), '');
   }
   // First run: welcome card and sample trades
   {
