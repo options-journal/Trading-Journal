@@ -272,7 +272,8 @@ async function sellTests() {
     check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
     check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
   }
-  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
+  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14}', 'trialDays:0}');
+  const ONTRIAL = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
   const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   // On, no key: Free
   {
@@ -377,7 +378,7 @@ async function sellTests() {
   }
   // Gumroad as the store
   {
-    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='");
+    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14}', 'trialDays:0}');
     let seen = null;
     const P = (over) => ({ success: true, purchase: Object.assign({ refunded: false, chargebacked: false, disputed: false, subscription_ended_at: null, subscription_cancelled_at: null, subscription_failed_at: null }, over || {}) });
     const st = seed(trades); const before = st.get(KEY);
@@ -397,6 +398,18 @@ async function sellTests() {
     gOff.run("lic={key:'ABCD-1234',ok:true,at:Date.now()};saveLic()");
     const rOff = await gOff.run("checkKey('ABCD-1234')");
     check('Gumroad: offline keeps the last good answer', rOff.ok === null && gOff.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(rOff));
+  }
+  // Built-in 14-day Pro trial
+  {
+    const st = seed(trades); const before = st.get(KEY);
+    const b = boot(st, { script: ONTRIAL });
+    b.run("view='stats';render()");
+    check('Trial: new install gets 14 days of Pro, no key', b.run('isPro()') === true && b.run('trialLeft()') === 14 && b.app().includes('Time of day') && b.app().includes('>Pro trial<'), String(b.run('trialLeft()')));
+    check('Trial: start date saved under its own key, journal untouched', !!st.get(KEY + '.trial') && st.get(KEY) === before, '');
+    st.set(KEY + '.trial', String(Date.UTC(2026, 9, 1)));
+    const b2 = boot(st, { script: ONTRIAL });
+    b2.run("view='stats';render()");
+    check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Pro') && JSON.parse(st.get(KEY)).trades.length === 2, '');
   }
   // Polar request shape
   {

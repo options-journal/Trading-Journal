@@ -90,11 +90,16 @@ const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
 // provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
-const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14};
+const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
-const isPro=()=>!SELL.on||!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.offlineDays*864e5);
+// Built-in Pro trial: every new install gets trialDays of Pro with no card. Starts the first time the app opens with selling on.
+const TRIAL=K+'.trial';
+let trialAt=0;if(SELL.on&&SELL.trialDays>0){try{trialAt=Number(localStorage.getItem(TRIAL))||0;if(!trialAt){trialAt=Date.now();localStorage.setItem(TRIAL,String(trialAt))}}catch(e){trialAt=0}}
+const trialLeft=()=>trialAt?Math.max(0,Math.ceil((trialAt+SELL.trialDays*864e5-Date.now())/864e5)):0;
+const keyPro=()=>!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.offlineDays*864e5);
+const isPro=()=>!SELL.on||keyPro()||trialLeft()>0;
 function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localStorage.removeItem(LIC)}catch(e){}}
 // Asks Polar whether a key is active. 200 + granted = Pro. 404/422 = not active (Polar revokes the key when a subscription ends).
 // Network trouble or a server error keeps the last answer, so being offline never locks a paying user out (for up to offlineDays).
@@ -117,7 +122,7 @@ async function checkKey(key){
 // Re-checks a saved key every few days, so a cancelled subscription goes back to Free.
 async function recheck(){if(!SELL.on||!lic||!lic.key||Date.now()-(Number(lic.at)||0)<SELL.recheckDays*864e5)return;const was=isPro();await checkKey(lic.key);if(isPro()!==was)render()}
 const proNote=what=>`<div class="card"><div class="row"><span><b>${what}</b><br><span class="mut" style="font-size:13px">Part of TradeLeak Pro.</span></span><button class="btn p" onclick="planSheet()">See Pro</button></div></div>`;
-const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${isPro()?'Pro':'Free'}</button>`:'';
+const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${keyPro()?'Pro':trialLeft()>0?'Pro trial':'Free'}</button>`:'';
 // Checks and cleans a data object. strict=true (restore): refuse if any trade is bad. strict=false (load): keep going, repair structure.
 function normalize(o,strict){
   const errs=[];
@@ -834,8 +839,9 @@ function undoRestore(){
 // TEST COPY ONLY: sample trades matching the audit test cases (T1-T8) plus a past-expiration open trade.
 // ---- Plan sheet (only reachable when SELL.on) ----
 function planSheet(){
-  const pro=isPro(),k=lic&&lic.key?lic.key:'';
-  sheet(`<h1>Your plan: ${pro?'Pro':'Free'}</h1>
+  const pro=keyPro(),tl=trialLeft(),k=lic&&lic.key?lic.key:'';
+  sheet(`<h1>Your plan: ${pro?'Pro':tl>0?'Pro trial':'Free'}</h1>
+  ${!pro&&tl>0?`<div class="card" style="font-size:14px"><b>${tl} day${tl===1?'':'s'} of Pro left in your free trial.</b> No card needed. Subscribe any time to keep Pro; your trades stay either way.</div>`:''}
   ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Pro adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
   <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
   <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
