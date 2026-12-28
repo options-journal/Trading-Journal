@@ -3,6 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TradeLeak</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#2563eb">
 <style>
 :root { --bg: #f4f5f7; --card: #fff; --tx: #14171c; --mut: #6b7280; --bd: #e3e6ea; --ac: #2563eb; --up: #0f9d58; --dn: #d93025; box-sizing: border-box; padding-top: env(safe-area-inset-top,0px); padding-bottom: env(safe-area-inset-bottom,0px); }
 @media (prefers-color-scheme: dark) {
@@ -84,6 +87,29 @@ const fd=d=>d?new Date(d+'T00:00').toLocaleDateString(undefined,{month:'short',d
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
+// ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
+// The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
+const SELL={on:false,orgId:'',checkout:'',support:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',recheckDays:3,offlineDays:14};
+const LIC=K+'.license';
+let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
+if(!lic||typeof lic!=='object')lic=null;
+const isPro=()=>!SELL.on||!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.offlineDays*864e5);
+function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localStorage.removeItem(LIC)}catch(e){}}
+// Asks Polar whether a key is active. 200 + granted = Pro. 404/422 = not active (Polar revokes the key when a subscription ends).
+// Network trouble or a server error keeps the last answer, so being offline never locks a paying user out (for up to offlineDays).
+async function checkKey(key){
+  key=String(key||'').trim();if(!key)return{ok:false,msg:'Enter your license key.'};
+  let res;try{res=await fetch(SELL.api,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key,organization_id:SELL.orgId})})}
+  catch(e){return{ok:null,msg:"Couldn't reach the license server. Check your connection and try again."}}
+  let j=null;try{j=await res.json()}catch(e){}
+  if(res.ok&&j&&j.status==='granted'){lic={key,ok:true,at:Date.now()};saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}}
+  if(res.status===404||res.status===422){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Pro again."}}
+  return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+}
+// Re-checks a saved key every few days, so a cancelled subscription goes back to Free.
+async function recheck(){if(!SELL.on||!lic||!lic.key||Date.now()-(Number(lic.at)||0)<SELL.recheckDays*864e5)return;const was=isPro();await checkKey(lic.key);if(isPro()!==was)render()}
+const proNote=what=>`<div class="card"><div class="row"><span><b>${what}</b><br><span class="mut" style="font-size:13px">Part of TradeLeak Pro.</span></span><button class="btn p" onclick="planSheet()">See Pro</button></div></div>`;
+const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${isPro()?'Pro':'Free'}</button>`:'';
 // Checks and cleans a data object. strict=true (restore): refuse if any trade is bad. strict=false (load): keep going, repair structure.
 function normalize(o,strict){
   const errs=[];
@@ -203,16 +229,19 @@ function costSec(){
     const basis=(m.clean.length?`Compared with your ${m.clean.length} clean trade${m.clean.length===1?'':'s'} (no mistake tags), which averaged ${money(m.base)}.${m.clean.length<5?' Small sample, so treat this as a rough guide.':''}`:'No clean trades in this period yet, so this compares with breaking even.')+' A trade with two tags splits its cost between them.';
     const rows=m.rows.map(o=>`<div class="card"><div class="row"><b>${esc(o.tag)}</b><b class="${o.cost>0?'dn':'up'}">${o.cost>0?money(-o.cost):'+'+money(-o.cost)}</b></div><div class="row mut" style="font-size:13px;margin-top:4px"><span>${o.n} trade${o.n===1?'':'s'} · ${Math.round(o.w/o.n*100)}% win</span><span>P&L ${money(o.p)}</span></div></div>`).join('');
     body=`<div class="card">${head}<div class="mut" style="font-size:12px;margin-top:6px">${basis}</div></div>${rows}`;
+    if(!isPro())body=`<div class="card">${head}</div>${proNote('See which mistakes cost you the most')}`;
   }
   return `<div class="sec">What your mistakes cost</div>${tabs}${body}`;
 }
 function setupSec(cl,card){
+  if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
   const ss=allSetups().map(x=>({x,a:cl.filter(y=>y.t.setup===x)})).filter(o=>o.a.length).sort((u,w)=>stat(w.a).p-stat(u.a).p);
   if(!ss.length)return `<div class="sec">By setup</div><div class="mut" style="font-size:13px">No setups yet. Pick one when you log a trade (Breakout, Pullback...) to see which kinds of trades make you money.</div>`;
   const none=cl.filter(y=>!y.t.setup);
   return `<div class="sec">By setup <span class="mut" style="font-weight:400;font-size:12px">(best first)</span></div>${ss.map(o=>card(esc(o.x),o.a)).join('')}${none.length?card('No setup',none):''}`;
 }
 function weekCard(){
+  if(!isPro())return '';
   const ws=weekStart(),t0=today();
   const cl=S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed&&inRange(closeDate(x.t),'week'));
   const opened=S.trades.filter(t=>t.date>=ws&&t.date<=t0).length;
@@ -246,6 +275,7 @@ function guardMsgs(){
   return m;
 }
 function guardCard(forForm){
+  if(!isPro())return '';
   const m=guardMsgs();if(!m.length)return '';
   return `<div class="card warn"><b class="dn">⚠ ${forForm?'Rule check before you trade':'Daily limit reached'}</b>${m.map(x=>`<div style="font-size:14px;margin-top:4px">${x}</div>`).join('')}<div class="mut" style="font-size:13px;margin-top:6px">${forForm?'Your rules say stop for today. If you log this trade anyway, today counts as a rule-break day.':'Your rules say stop for today. Close the app and step away.'}</div></div>`;
 }
@@ -295,6 +325,7 @@ function rhNote(r){
     $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>Robinhood report read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below (orders filled in pieces are merged into one trade).${r.skipped.days?' Skipped '+r.skipped.days+' day'+(r.skipped.days===1?'':'s')+' you already have in your journal.':''}${r.sk.short?' '+r.sk.short+' short-option row(s) skipped (selling options isn\'t supported yet).':''}${r.sk.other?' '+r.sk.other+' row(s) couldn\'t be read.':''}${jd?`<label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--tx)"><input type="checkbox" style="width:auto" ${rhSkip?'checked':''} onchange="rhSkip=this.checked;rhRun()"> Skip days already in my journal (recommended)</label>`:''} Check the preview, then confirm.</div>`);
 }
 function rhFile(inp){
+  if(!isPro()){planSheet();return}
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
   rd.onload=()=>{rhText=String(rd.result||'');rhSkip=true;rhRun()};
@@ -311,7 +342,7 @@ function calView(){
   for(let d=1;d<=dim;d++){const k=pre+pad(d),e=map[k],c=cnt[k]||0,rb=ruleBreak(k,di).length;mtr+=c;if(rb)rbm++;if(e){mt+=e.pnl;if(e.pnl>0)wd++;else if(e.pnl<0)ld++}
     cells+=`<div class="day ${e?(e.pnl>0?'gu':e.pnl<0?'gd':''):''} ${sel===k?'sel':''}" onclick="sel=sel==='${k}'?null:'${k}';render()"><div class="top"><span class="mut">${d}${hn(k)?'<i class="nd">●</i>':''}</span><span>${rb?'<i class="wn">!</i>':''}${c?`<span class="cnt">${c}</span>`:''}</span></div>${e?`<b class="${cls(e.pnl)}">${cmp(e.pnl)}</b>`:''}</div>`}
   const e=sel&&map[sel];
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="row" style="margin-bottom:8px"><button class="btn" onclick="mv(-1)">‹</button><b>${new Date(y,m,1).toLocaleDateString(undefined,{month:'long',year:'numeric'})}</b><button class="btn" onclick="mv(1)">›</button></div>
   <div class="card row"><div><div class="k">Month P&L · ${mtr} trade${mtr===1?'':'s'}</div><div class="v ${cls(mt)}">${money(mt)}</div></div><div style="text-align:right"><div class="k">Green / red days</div><div class="v"><span class="up">${wd}</span> / <span class="dn">${ld}</span></div>${(RULES().maxLoss||RULES().maxTrades)?`<div class="k dn">${rbm} rule-break day${rbm===1?'':'s'}</div>`:''}</div></div>
   <div class="cal">${['S','M','T','W','T','F','S'].map(x=>`<div class="dow">${x}</div>`).join('')}${cells}</div>
@@ -335,6 +366,7 @@ function saveNote(k,f,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n
 function setMood(k,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n.mood=n.mood===v?0:v;if(emptyN(n))delete S.notes[k];save();render()}
 function setFollow(k,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n.followed=n.followed===v?0:v;if(emptyN(n))delete S.notes[k];save();render()}
 function ruleBox(k,di){
+  if(!isPro())return '';
   const r=RULES();if(!r.maxLoss&&!r.maxTrades&&!r.goal)return '';
   const p=di.pnl[k]||0,c=di.cnt[k]||0,L=[];
   if(r.maxTrades)L.push(`<div class="row"><span>Trades opened</span><b class="${c>r.maxTrades?'dn':'up'}">${c} / ${r.maxTrades}</b></div>`);
@@ -343,6 +375,7 @@ function ruleBox(k,di){
   return `<div class="card" style="margin-top:14px"><b>Rules check</b><div style="display:grid;gap:6px;margin-top:8px">${L.join('')}</div></div>`;
 }
 function rulesForm(){
+  if(!isPro())return planSheet();
   const r=RULES();
   sheet(`<h1>Rules & goals</h1><div class="mut" style="font-size:13px">Leave a box empty to turn that rule off. Days that break a rule get a red ! on the calendar.</div>
   <label>Max loss per day ($)</label><input id="r_ml" type="number" inputmode="decimal" value="${r.maxLoss||''}">
@@ -372,7 +405,7 @@ function statsView(){
   if(hasR){disc+=dcard('Days within your rules',gd(k=>!ruleBreak(k,di).length))+dcard('Days you broke a rule',gd(k=>ruleBreak(k,di).length>0))}
   if(r.goal)disc+=dcard('Days you hit your goal',gd(k=>(di.pnl[k]||0)>=r.goal));
   if(anyF)disc+=dcard('Days you followed your plan',gd(k=>noteOf(k).followed===1))+dcard('Days you broke your plan',gd(k=>noteOf(k).followed===-1));
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="card"><div class="row"><b>Rules & goals</b><button class="btn" onclick="rulesForm()">Edit</button></div><div class="mut" style="font-size:13px;margin-top:6px">${rtxt}</div></div>
   ${costSec()}
   <div class="sec">Time of day <span class="mut" style="font-weight:400;font-size:12px">(closed trades, by entry time ET)</span></div>
@@ -403,7 +436,7 @@ function home(){
   let list=all.filter(x=>flt==='all'||(flt==='open'?!x.c.closed:x.c.closed)).sort((a,b)=>(b.t.date||'').localeCompare(a.t.date||''));
   if(view==='cal')return calView();if(view==='stats')return statsView();
   const ap=a=>a.length?a.reduce((q,x)=>q+x.c.pct,0)/a.length:null,pf=n=>n==null?'–':(n>0?'+':'')+n.toFixed(1)+'%';
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="grid">
    <div class="card"><div class="k">Realized P&L</div><div class="v ${cls(total)}">${money(total)}</div></div>
    <div class="card"><div class="k">Win rate (${closed.length} closed${even.length?', '+even.length+' even':''})</div><div class="v">${wr}</div></div>
@@ -526,8 +559,8 @@ function dataSheet(){
   <label>Paste trade lines from Claude (one per line)</label>
   <textarea id="imp" rows="5" style="font-size:13px" oninput="impAllow=new Set();$('#imr').innerHTML=''" placeholder="BUY, NVDA, 237.5, CALL, 2026-10-05, 15, 0.84, 0.60, 2026-10-05"></textarea>
   <div class="mut" style="font-size:12px;margin-top:4px">Order: action, ticker, strike, call/put, expiration, contracts, price, fees, date, time (optional, ET like 09:54). Sells attach to the matching open trade. A TIME line adds an entry time to a buy you already imported.</div>
-  <label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
-  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>
+  ${isPro()?`<label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
+  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>`:`<div style="margin-top:14px">${proNote('Import a Robinhood report')}</div>`}
   <div class="acts"><button class="btn p" onclick="previewImport()">Preview import</button>${hasUndoImport()?'<button class="btn" onclick="undoImport()">Undo last import</button>':''}</div><div id="imr" style="margin-top:8px"></div>
   <hr style="border:0;border-top:1px solid var(--bd);margin:18px 0">
   <b>Backup</b><div class="mut" style="font-size:12px">Save a backup file (to Files, iCloud Drive or email it to yourself), or copy it as text.${S.lastBackup?' Last backup: '+new Date(S.lastBackup).toLocaleDateString()+'.':''}</div>
@@ -643,6 +676,19 @@ function undoRestore(){
   S=r.data;loadErr='';if(save()){try{localStorage.removeItem(UNDO)}catch(e){}cur=null;closeSheet();showBar();render()}
 }
 // TEST COPY ONLY: sample trades matching the audit test cases (T1-T8) plus a past-expiration open trade.
+// ---- Plan sheet (only reachable when SELL.on) ----
+function planSheet(){
+  const pro=isPro(),k=lic&&lic.key?lic.key:'';
+  sheet(`<h1>Your plan: ${pro?'Pro':'Free'}</h1>
+  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade, the calendar, basic stats, mistake tags and backups. Pro adds the full mistake-cost report, stats by setup, Robinhood import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
+  <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
+  <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
+  <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>
+  <div class="mut" style="font-size:12px;margin-top:14px">Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
+}
+async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;$('#lkm').textContent=r.msg;if(r.ok)render()}
+function removeKey(){lic=null;saveLic();closeSheet();render()}
+if(SELL.on){recheck();if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}
 function loadSample(){
   if(!DEV)return;
   if(S.trades.length&&!confirm('Replace the test data in this TEST COPY with sample trades?'))return;

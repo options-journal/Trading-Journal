@@ -12,6 +12,7 @@ function makeEl() {
   return el;
 }
 function boot(storage, opts = {}) {
+  const script = opts.script || SCRIPT;
   const els = {};
   const get = (sel) => (els[sel] = els[sel] || makeEl());
   const alerts = [];
@@ -29,12 +30,12 @@ function boot(storage, opts = {}) {
     console: { log() {}, warn() {} }, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, isNaN, parseInt, parseFloat, isFinite, setTimeout: () => {},
     localStorage: ls,
     document: { querySelector: get, getElementById: (id) => get('#' + id), createElement: () => makeEl(), body: { appendChild() {} }, execCommand: () => true, title: '' },
-    navigator: {}, alert: (m) => alerts.push(String(m)), confirm: () => true, prompt: () => '', scrollTo() {},
+    navigator: {}, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: () => true, prompt: () => '', scrollTo() {},
     Blob: function () {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
   };
   vm.createContext(ctx);
   let crash = null;
-  try { vm.runInContext(SCRIPT, ctx); } catch (e) { crash = e; }
+  try { vm.runInContext(script, ctx); } catch (e) { crash = e; }
   const run = (code) => vm.runInContext(code, ctx);
   return { ctx, els, alerts, crash, run, app: () => get('#app').innerHTML, bar: () => get('#bar').innerHTML };
 }
@@ -258,6 +259,75 @@ if (html.includes('function mistakeCost')) {
   check('Weekly card hidden when no trades this week', !/This week<\/b>/.test(b.app()), '');
 }
 
-let pass = 0;
-for (const r of results) { if (r.pass) pass++; console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.detail ? '  [' + r.detail + ']' : '')); }
-console.log(`\n${file}: ${pass}/${results.length} passed`);
+// ---- Selling switch (Free vs Pro). Off by default: the owner's copy must behave exactly as before. ----
+async function sellTests() {
+  if (!html.includes('const SELL={on:false')) return;
+  const S3 = (id, pnlSell, tags, date) => T({ id, qty: 1, entry: 1, fees: 0, tags, date: date || '2026-11-24', sells: [{ id: id + 's', qty: 1, price: 1 + pnlSell / 100, fees: 0, date: date || '2026-11-24' }] });
+  const trades = [S3('c1', 100, []), S3('f1', -100, ['FOMO'])];
+  // Off
+  {
+    const st = seed(trades, { rules: { maxTrades: 1 } }); const before = st.get(KEY);
+    const b = boot(st);
+    b.run("view='trades';render()");
+    check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
+    check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
+  }
+  const ON = SCRIPT.replace("const SELL={on:false,orgId:''", "const SELL={on:true,orgId:'org-test'");
+  const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  // On, no key: Free
+  {
+    const st = seed(trades, { rules: { maxTrades: 1, maxLoss: 50 } }); const before = st.get(KEY);
+    const b = boot(st, { script: ON });
+    b.run("view='trades';render()");
+    const home = b.app();
+    b.run("view='stats';render()"); const stats = b.app();
+    b.run('dataSheet()'); const data = b.els['#modal'].innerHTML;
+    check('Selling on, no key: Free plan button shown', b.run('isPro()') === false && home.includes('planSheet()') && home.includes('>Free<'), '');
+    check('Free: weekly card and daily-limit card hidden', !/This week<\/b>/.test(home) && !/Daily limit reached/.test(home), '');
+    check('Free: mistake-cost total shown, per-tag rows and setups locked', /Mistakes cost you about/.test(stats) && !stats.includes('% win</span><span>P&L') && stats.includes('See which mistakes cost you the most') && stats.includes('See which setups make you money'), '');
+    check('Free: Robinhood import locked, paste import and backup still there', !data.includes('rhFile(this)') && data.includes('Import a Robinhood report') && data.includes('downloadBackup()') && data.includes('previewImport()'), '');
+    b.run("S.trades.push({id:'n1',ticker:'NEW',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save()");
+    check('Free: logging trades still saves to the journal', JSON.parse(st.get(KEY)).trades.length === 3 && st.get(KEY) !== before, '');
+  }
+  // Valid key -> Pro, stored separately
+  {
+    const st = seed(trades); const before = st.get(KEY);
+    const b = boot(st, { script: ON, fetch: reply(200, { status: 'granted', key: 'ABC-123' }) });
+    const r = await b.run("checkKey(' ABC-123 ')");
+    b.run("view='stats';render()");
+    check('Valid key: Pro unlocks full report and setups', r.ok === true && b.run('isPro()') === true && b.app().includes('% win</span><span>P&L') && !b.app().includes('See which setups make you money'), JSON.stringify(r));
+    check('Valid key: license saved under its own key, journal untouched', JSON.parse(st.get(KEY + '.license')).key === 'ABC-123' && st.get(KEY) === before, '');
+    // Offline later: stays Pro
+    const b2 = boot(st, { script: ON, fetch: async () => { throw new Error('offline'); } });
+    const r2 = await b2.run("checkKey('ABC-123')");
+    check('Offline check keeps Pro', r2.ok === null && b2.run('isPro()') === true, JSON.stringify(r2));
+    // Subscription ended: Polar answers 404
+    const b3 = boot(st, { script: ON, fetch: reply(404, { detail: 'Not found' }) });
+    const r3 = await b3.run("checkKey('ABC-123')");
+    check('Revoked key (404) goes back to Free', r3.ok === false && b3.run('isPro()') === false, JSON.stringify(r3));
+    check('Revoked key: journal still untouched', st.get(KEY) === before, '');
+  }
+  // Last good check too old -> Free
+  {
+    const st = seed(trades); st.set(KEY + '.license', JSON.stringify({ key: 'K', ok: true, at: Date.UTC(2026, 9, 1) }));
+    const b = boot(st, { script: ON });
+    check('Key not confirmed for over 14 days counts as Free', b.run('isPro()') === false, '');
+    const st2 = seed(trades); st2.set(KEY + '.license', '{not json');
+    const b2 = boot(st2, { script: ON });
+    check('Broken saved license does not crash the app', !b2.crash && b2.run('isPro()') === false, b2.crash ? String(b2.crash) : '');
+  }
+  // Polar request shape
+  {
+    let seen = null;
+    const b = boot(seed([]), { script: ON, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => ({ status: 'granted' }) }; } });
+    await b.run("checkKey('KEY1')");
+    const body = seen && JSON.parse(seen.o.body);
+    check('Key check posts key + organization ID to Polar', seen && seen.url === 'https://api.polar.sh/v1/customer-portal/license-keys/validate' && seen.o.method === 'POST' && body.key === 'KEY1' && body.organization_id === 'org-test', '');
+  }
+}
+
+sellTests().catch((e) => check('Selling tests ran', false, String(e))).then(() => {
+  let pass = 0;
+  for (const r of results) { if (r.pass) pass++; console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.detail ? '  [' + r.detail + ']' : '')); }
+  console.log(`\n${file}: ${pass}/${results.length} passed`);
+});
