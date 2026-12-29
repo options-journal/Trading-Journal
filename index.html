@@ -42,7 +42,7 @@ button { font: inherit; }
 .btn { padding: 11px 14px; border-radius: 10px; border: 1px solid var(--bd); background: var(--card); color: var(--tx); font-weight: 600; }
 .btn.p { background: var(--ac); border-color: var(--ac); color: rgb(255, 255, 255); }
 .btn.d { color: var(--dn); }
-.fab { position: fixed; right: 18px; bottom: calc(18px + env(safe-area-inset-bottom,0px)); width: 56px; height: 56px; border-radius: 50%; background: var(--ac); color: rgb(255, 255, 255); border: 0px; font-size: 30px; box-shadow: rgba(0, 0, 0, 0.3) 0px 4px 14px; }
+.fab { position: fixed; right: max(18px, calc(50% - 262px)); bottom: calc(18px + env(safe-area-inset-bottom,0px)); width: 56px; height: 56px; border-radius: 50%; background: var(--ac); color: rgb(255, 255, 255); border: 0px; font-size: 30px; box-shadow: rgba(0, 0, 0, 0.3) 0px 4px 14px; }
 .ov { position: fixed; inset: 0px; background: rgba(0, 0, 0, 0.5); display: flex; align-items: flex-end; justify-content: center; z-index: 9; }
 .sheet { background: var(--bg); width: 100%; max-width: 560px; max-height: 92%; overflow: auto; border-radius: 18px 18px 0px 0px; padding: 16px 14px calc(20px + env(safe-area-inset-bottom,0px)); }
 label { display: block; font-size: 12px; color: var(--mut); margin: 10px 0px 3px; }
