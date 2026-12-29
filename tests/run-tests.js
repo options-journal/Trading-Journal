@@ -30,7 +30,7 @@ function boot(storage, opts = {}) {
     console: { log() {}, warn() {} }, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, isNaN, parseInt, parseFloat, isFinite, setTimeout: () => {},
     localStorage: ls,
     document: { querySelector: get, getElementById: (id) => get('#' + id), createElement: () => makeEl(), body: { appendChild() {} }, execCommand: () => true, title: '' },
-    navigator: {}, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
+    navigator: {}, location: opts.location, history: { replaceState() {} }, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
     Blob: function () {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
   };
   vm.createContext(ctx);
@@ -428,6 +428,13 @@ async function sellTests() {
     b.run('planSheet()');
     const m = b.els['#modal'].innerHTML;
     check('Plan sheet: Subscribe button opens the Polar checkout link in a new tab', /href="https:\/\/buy\.polar\.sh\/polar_cl_[A-Za-z0-9]+"/.test(m) && m.includes('>Subscribe</a>') && m.includes('target="_blank"'), m.slice(0, 200));
+  }
+  // Back from checkout: ?subscribed=1 opens the plan screen with where to find the key
+  {
+    const b = boot(seed([]), { script: ON, location: { search: '?subscribed=1', pathname: '/' } });
+    check('Back from checkout: plan screen opens and points to the receipt email', b.els['#modal'].innerHTML.includes('Your plan:') && b.els['#lkm'].textContent.includes('receipt email from Polar'), b.els['#lkm'].textContent);
+    const c = boot(seed([]), { script: ON, location: { search: '', pathname: '/' } });
+    check('Normal open: no plan screen popped up', !(c.els['#modal'] || { innerHTML: '' }).innerHTML.includes('Your plan:'), '');
   }
   // Polar: request shape and 3-device cap
   {

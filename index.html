@@ -120,7 +120,7 @@ async function checkKey(key){
   const same=!!(lic&&lic.key===key);
   const post=(url,body,form)=>fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json',Accept:'application/json'},body});
   const off={ok:null,msg:"Couldn't reach the license server. Check your connection and try again."};
-  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Plus again."}};
+  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. Check that it matches the key in your receipt email. If your subscription ended, renew it to unlock Plus again."}};
   const good=extra=>{lic=Object.assign({key,ok:true,at:Date.now()},extra||{});saveLic();return{ok:true,msg:'Plus is active. Thanks for subscribing!'}};
   let res,j=null;
   if(gum){
@@ -890,6 +890,8 @@ async function removeKey(){
   if(!freed&&!confirm("Couldn't reach the license server, so this device still counts toward your key's device limit. Remove the key anyway?"))return;
   if(freed&&lic&&lic.key&&SELL.provider==='gumroad'&&lic.counted&&Number(SELL.devices)>0)alert('Key removed. This device still counts toward your '+SELL.devices+'-device limit; email '+(SELL.support||'support')+' to free it.');
   lic=null;saveLic();closeSheet();render()}
+// Back from Polar checkout (Success URL ends in ?subscribed=1): open the plan screen and say where the key is.
+if(SELL.on&&typeof location!=='undefined'&&/[?&]subscribed=1(&|$)/.test(location.search||'')){try{history.replaceState(null,'',location.pathname)}catch(e){}planSheet();const m=$('#lkm');if(m)m.textContent='Thanks for subscribing! Your license key is in the receipt email from Polar. Paste it above and tap Check key.'}
 if(SELL.on){recheck();if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}
 // ---- First run: welcome card and removable sample trades (ids start with "smp", so clearing never touches real trades) ----
 function sampleTrades(){
