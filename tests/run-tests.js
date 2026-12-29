@@ -272,8 +272,8 @@ async function sellTests() {
     check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
     check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
   }
-  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
-  const ONTRIAL = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
+  const ON = SCRIPT.replace(/const SELL=\{on:false,provider:'polar',orgId:'[^']*'/, "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
+  const ONTRIAL = SCRIPT.replace(/const SELL=\{on:false,provider:'polar',orgId:'[^']*'/, "const SELL={on:true,provider:'polar',orgId:'org-test'");
   const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   // On, no key: Free
   {
@@ -379,7 +379,7 @@ async function sellTests() {
   }
   // Gumroad as the store
   {
-    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14,', 'trialDays:0,');
+    const GUM = SCRIPT.replace(/const SELL=\{on:false,provider:'polar',orgId:'[^']*',gumroadProduct:''/, "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14,', 'trialDays:0,');
     let seen = null;
     const P = (over) => ({ success: true, purchase: Object.assign({ refunded: false, chargebacked: false, disputed: false, subscription_ended_at: null, subscription_cancelled_at: null, subscription_failed_at: null }, over || {}) });
     const st = seed(trades); const before = st.get(KEY);
@@ -421,6 +421,13 @@ async function sellTests() {
     const b2 = boot(st, { script: ONTRIAL });
     b2.run("view='stats';render()");
     check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Plus') && JSON.parse(st.get(KEY)).trades.length === 2, '');
+  }
+  // Plan sheet: Subscribe goes to the Polar checkout link
+  {
+    const b = boot(seed([]), { script: ON });
+    b.run('planSheet()');
+    const m = b.els['#modal'].innerHTML;
+    check('Plan sheet: Subscribe button opens the Polar checkout link in a new tab', /href="https:\/\/buy\.polar\.sh\/polar_cl_[A-Za-z0-9]+"/.test(m) && m.includes('>Subscribe</a>') && m.includes('target="_blank"'), m.slice(0, 200));
   }
   // Polar: request shape and 3-device cap
   {

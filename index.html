@@ -90,7 +90,7 @@ const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Plus. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
 // provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
-const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14,devices:3};
+const SELL={on:false,provider:'polar',orgId:'d92007ee-c1c5-4f86-88aa-534ee2dd9da1',gumroadProduct:'',checkout:'https://buy.polar.sh/polar_cl_pls2dhoWdKqhNENkQ0ZrBMUs4R3s8ztprVrCG1xZTdS',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14,devices:3};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
@@ -873,7 +873,7 @@ function planSheet(){
   const pro=keyPro(),tl=trialLeft(),k=lic&&lic.key?lic.key:'';
   sheet(`<h1>Your plan: ${pro?'Plus':tl>0?'Plus trial':'Free'}</h1>
   ${!pro&&tl>0?`<div class="card" style="font-size:14px"><b>${tl} day${tl===1?'':'s'} of Plus left in your free trial.</b> No card needed. Subscribe any time to keep Plus; your trades stay either way.</div>`:''}
-  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Plus adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
+  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Plus adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Subscribe</a></div>`:''}`}
   <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
   <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>

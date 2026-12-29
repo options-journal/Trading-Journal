@@ -3,7 +3,7 @@
 const fs = require('fs'); const { JSDOM, VirtualConsole } = require('jsdom');
 const file = process.argv[2]; let html = fs.readFileSync(file, 'utf8');
 const sellOn = process.argv[3] === 'sell';
-if (sellOn) html = html.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
+if (sellOn) html = html.replace(/const SELL=\{on:false,provider:'polar',orgId:'[^']*'/, "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
 const errors = []; const vc = new VirtualConsole();
 vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e.message || e))); vc.on('error', (e) => errors.push('console.error: ' + e));
 const dom = new JSDOM(html, { url: 'https://example.test/app/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
