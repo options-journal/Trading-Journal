@@ -12,6 +12,7 @@ function makeEl() {
   return el;
 }
 function boot(storage, opts = {}) {
+  const script = opts.script || SCRIPT;
   const els = {};
   const get = (sel) => (els[sel] = els[sel] || makeEl());
   const alerts = [];
@@ -29,12 +30,12 @@ function boot(storage, opts = {}) {
     console: { log() {}, warn() {} }, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, isNaN, parseInt, parseFloat, isFinite, setTimeout: () => {},
     localStorage: ls,
     document: { querySelector: get, getElementById: (id) => get('#' + id), createElement: () => makeEl(), body: { appendChild() {} }, execCommand: () => true, title: '' },
-    navigator: {}, alert: (m) => alerts.push(String(m)), confirm: () => true, prompt: () => '', scrollTo() {},
+    navigator: {}, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
     Blob: function () {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
   };
   vm.createContext(ctx);
   let crash = null;
-  try { vm.runInContext(SCRIPT, ctx); } catch (e) { crash = e; }
+  try { vm.runInContext(script, ctx); } catch (e) { crash = e; }
   const run = (code) => vm.runInContext(code, ctx);
   return { ctx, els, alerts, crash, run, app: () => get('#app').innerHTML, bar: () => get('#bar').innerHTML };
 }
@@ -258,6 +259,219 @@ if (html.includes('function mistakeCost')) {
   check('Weekly card hidden when no trades this week', !/This week<\/b>/.test(b.app()), '');
 }
 
-let pass = 0;
-for (const r of results) { if (r.pass) pass++; console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.detail ? '  [' + r.detail + ']' : '')); }
-console.log(`\n${file}: ${pass}/${results.length} passed`);
+// ---- Selling switch (Free vs Plus). Off by default: the owner's copy must behave exactly as before. ----
+async function sellTests() {
+  if (!html.includes('const SELL={on:false')) return;
+  const S3 = (id, pnlSell, tags, date) => T({ id, qty: 1, entry: 1, fees: 0, tags, date: date || '2026-11-24', sells: [{ id: id + 's', qty: 1, price: 1 + pnlSell / 100, fees: 0, date: date || '2026-11-24' }] });
+  const trades = [S3('c1', 100, []), S3('f1', -100, ['FOMO'])];
+  // Off
+  {
+    const st = seed(trades, { rules: { maxTrades: 1 } }); const before = st.get(KEY);
+    const b = boot(st);
+    b.run("view='trades';render()");
+    check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
+    check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
+  }
+  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
+  const ONTRIAL = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
+  const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
+  // On, no key: Free
+  {
+    const st = seed(trades, { rules: { maxTrades: 1, maxLoss: 50 } }); const before = st.get(KEY);
+    const b = boot(st, { script: ON });
+    b.run("view='trades';render()");
+    const home = b.app();
+    b.run("view='stats';render()"); const stats = b.app();
+    b.run('dataSheet()'); const data = b.els['#modal'].innerHTML;
+    check('Selling on, no key: Free plan button shown', b.run('isPro()') === false && home.includes('planSheet()') && home.includes('>Free<'), '');
+    check('Free: weekly card and daily-limit card hidden', !/This week<\/b>/.test(home) && !/Daily limit reached/.test(home), '');
+    check('Free: Stats is a Plus page with this month\'s mistake total as the hook', stats.includes('Stats is part of TradeLeak Plus') && stats.includes('This month your tagged mistakes cost you about') && !stats.includes('Time of day') && !stats.includes('% win</span><span>P&L'), '');
+    b.run("view='cal';render()"); check('Free: Calendar is a Plus page', b.app().includes('Calendar is part of TradeLeak Plus') && !b.app().includes('class="day'), '');
+    check('Free: Robinhood import locked, paste import and backup still there', !data.includes('rhFile(this)') && data.includes('Import a Robinhood report') && data.includes('downloadBackup()') && data.includes('previewImport()'), '');
+    b.run("S.trades.push({id:'n1',ticker:'NEW',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save()");
+    check('Free: logging trades still saves to the journal', JSON.parse(st.get(KEY)).trades.length === 3 && st.get(KEY) !== before, '');
+  }
+  // Valid key -> Plus, stored separately
+  {
+    const st = seed(trades); const before = st.get(KEY);
+    const polar = async (url, o) => /\/activate$/.test(url) ? { ok: true, status: 200, json: async () => ({ id: 'act-1', license_key: { status: 'granted' } }) } : { ok: true, status: 200, json: async () => ({ status: 'granted', key: 'ABC-123' }) };
+    const b = boot(st, { script: ON, fetch: polar });
+    const r = await b.run("checkKey(' ABC-123 ')");
+    b.run("view='stats';render()");
+    check('Valid key: Plus unlocks full report and setups', r.ok === true && b.run('isPro()') === true && b.app().includes('% win</span><span>P&L') && !b.app().includes('See which setups make you money'), JSON.stringify(r));
+    check('Valid key: license saved under its own key, journal untouched', JSON.parse(st.get(KEY + '.license')).key === 'ABC-123' && st.get(KEY) === before, '');
+    // Offline later: stays Plus
+    const b2 = boot(st, { script: ON, fetch: async () => { throw new Error('offline'); } });
+    const r2 = await b2.run("checkKey('ABC-123')");
+    check('Offline check keeps Plus', r2.ok === null && b2.run('isPro()') === true, JSON.stringify(r2));
+    // Subscription ended: Polar answers 404
+    const b3 = boot(st, { script: ON, fetch: reply(404, { detail: 'Not found' }) });
+    const r3 = await b3.run("checkKey('ABC-123')");
+    check('Revoked key (404) goes back to Free', r3.ok === false && b3.run('isPro()') === false, JSON.stringify(r3));
+    check('Revoked key: journal still untouched', st.get(KEY) === before, '');
+  }
+  // Last good check too old -> Free
+  {
+    const st = seed(trades); st.set(KEY + '.license', JSON.stringify({ key: 'K', ok: true, at: Date.UTC(2026, 9, 1) }));
+    const b = boot(st, { script: ON });
+    check('Key not confirmed for over 14 days counts as Free', b.run('isPro()') === false, '');
+    const st2 = seed(trades); st2.set(KEY + '.license', '{not json');
+    const b2 = boot(st2, { script: ON });
+    check('Broken saved license does not crash the app', !b2.crash && b2.run('isPro()') === false, b2.crash ? String(b2.crash) : '');
+  }
+  // Share card
+  {
+    const tr = [S3('c1', 100, []), S3('f1', -100, ['FOMO'])];
+    const off = boot(seed(tr));
+    const a = off.run("shareInfo('all')");
+    off.run("view='stats';render()");
+    check('Share card: total and biggest leak, button on Stats', a && a.total === 200 && a.top && a.top.tag === 'FOMO' && a.lines[0] === 'My trading mistakes cost me about $200.00 so far.' && a.lines[1] === 'Biggest leak: FOMO, about $200.00.' && off.app().includes('shareCard()'), JSON.stringify(a));
+    const free = boot(seed(tr), { script: ON });
+    const f = free.run("shareInfo('all')");
+    check('Share card on Free: total only, no tag breakdown', f && f.top === null && f.lines.length === 1, JSON.stringify(f));
+    const none = boot(seed([S3('c1', 100, [])]));
+    check('Share card: nothing to share without tagged losses', none.run("shareInfo('all')") === null, '');
+  }
+  // Performance analytics
+  {
+    const P = (id, d, pnl, exp) => T({ id, qty: 1, entry: 1, fees: 0, date: d, exp: exp || d, tags: [], sells: [{ id: id + 's', qty: 1, price: 1 + pnl / 100, fees: 0, date: d }] });
+    const b = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50), P('c', '2026-11-18', -30), P('d', '2026-11-19', 200, '2026-11-26')]));
+    const p = b.run("perfStats(S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed))");
+    check('Performance: profit factor 3.75, expectancy $55, drawdown $80, streaks', p.pf === 3.75 && p.exp === 55 && p.dd === 80 && p.bw === 1 && p.bl === 2 && p.best === 200 && p.worst === -50 && p.net === 220, JSON.stringify({ pf: p.pf, exp: p.exp, dd: p.dd, bw: p.bw, bl: p.bl }));
+    b.run("view='stats';render()");
+    check('Performance on Stats: equity curve, DTE, ticker and weekday sections', b.app().includes('Equity curve') && b.app().includes('<polyline') && b.app().includes('By days to expiration') && b.app().includes('0DTE') && b.app().includes('3-7 days') && b.app().includes('By ticker') && b.app().includes('By weekday'), '');
+    const f = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50)]), { script: ON });
+    f.run("view='stats';render()");
+    check('Free: advanced performance locked with Stats', !f.app().includes('<polyline') && f.app().includes('Stats is part of TradeLeak Plus'), '');
+  }
+  // First run: welcome card and sample trades
+  {
+    const st = new Map(); const b = boot(st);
+    b.run("view='trades';render()");
+    check('Empty journal shows the welcome card', b.app().includes('Welcome to TradeLeak') && b.app().includes('trySample()'), '');
+    b.run('trySample()');
+    const n = JSON.parse(st.get(KEY)).trades.length;
+    check('Sample trades load and show a clear banner', n === 8 && b.app().includes('These are sample trades'), String(n));
+    b.run("S.trades.push({id:'real9',ticker:'MINE',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save();clearSample()");
+    const left = JSON.parse(st.get(KEY)).trades.map((t) => t.id);
+    check('Clear sample removes only sample trades', left.length === 1 && left[0] === 'real9' && !b.app().includes('These are sample trades'), JSON.stringify(left));
+    const b2 = boot(seed([T({ id: 'r1', qty: 1, entry: 1, fees: 0, sells: [] })]));
+    b2.run('trySample()');
+    check('Sample never loads over real trades', b2.run('S.trades.length') === 1, '');
+  }
+  // Any-broker CSV import
+  {
+    const b = boot(new Map());
+    const po = (x) => JSON.stringify(b.run(`parseOpt(${JSON.stringify(x)})`));
+    check('Option text parsed: OCC, M/D/YYYY, Mon D YYYY, D MON YY',
+      po('SPY   251219C00600000') === JSON.stringify({ tk: 'SPY', exp: '2025-12-19', ty: 'CALL', strike: 600 }) &&
+      po('QQQ 12/05/2026 512.50 P') === JSON.stringify({ tk: 'QQQ', exp: '2026-12-05', ty: 'PUT', strike: 512.5 }) &&
+      po('AAPL Dec 19 2026 230 Call') === JSON.stringify({ tk: 'AAPL', exp: '2026-12-19', ty: 'CALL', strike: 230 }) &&
+      po('NVDA 19 DEC 26 190 CALL') === JSON.stringify({ tk: 'NVDA', exp: '2026-12-19', ty: 'CALL', strike: 190 }) &&
+      po('AAPL') === 'null', [po('SPY   251219C00600000'), po('AAPL Dec 19 2026 230 Call')].join(' '));
+    const csv = ['Date,Action,Symbol,Quantity,Price,Fees & Comm', '11/20/2026,Buy to Open,SPY 12/19/2026 600.00 C,2,1.50,1.30', '11/21/2026,Sell to Close,SPY 12/19/2026 600.00 C,2,2.25,1.30', '11/21/2026,Buy,AAPL,10,230,0', '11/21/2026,Sell to Open,QQQ 12/19/2026 500 P,1,3,0.65'].join('\n');
+    const g = b.run(`genGuess(${JSON.stringify(['Date', 'Action', 'Symbol', 'Quantity', 'Price', 'Fees & Comm'])})`);
+    const r = b.run(`genericToLines(${JSON.stringify(csv)}, ${JSON.stringify(g)})`);
+    check('Any-broker CSV: columns guessed, options read, stock and short skipped', g.date === 0 && g.act === 1 && g.sym === 2 && g.qty === 3 && g.price === 4 && g.fees === 5 && r.lines.length === 2 && r.lines[0] === 'BUY, SPY, 600, CALL, 2026-12-19, 2, 1.5, 1.3, 2026-11-20' && r.lines[1] === 'SELL, SPY, 600, CALL, 2026-12-19, 2, 2.25, 1.3, 2026-11-21' && r.sk.stock === 1 && r.sk.short === 1, JSON.stringify(r));
+    b.run(`$('#imp').value=${JSON.stringify(r.lines.join('\n'))};impAllow=new Set();previewImport();confirmImport()`);
+    const t = b.run("S.trades.map(t=>[t.ticker,calc(t).closed,r2(calc(t).pnl)])");
+    check('Any-broker CSV import end to end: SPY +$147.40', t.length === 1 && t[0][1] && t[0][2] === 147.4, JSON.stringify(t));
+  }
+  // Gumroad as the store
+  {
+    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14,', 'trialDays:0,');
+    let seen = null;
+    const P = (over) => ({ success: true, purchase: Object.assign({ refunded: false, chargebacked: false, disputed: false, subscription_ended_at: null, subscription_cancelled_at: null, subscription_failed_at: null }, over || {}) });
+    const st = seed(trades); const before = st.get(KEY);
+    const g1 = boot(st, { script: GUM, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => P() }; } });
+    const r1 = await g1.run("checkKey('ABCD-1234')");
+    check('Gumroad: active membership key unlocks Plus', r1.ok === true && g1.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(r1));
+    check('Gumroad: first check on a device posts product_id and key and counts one use', seen && seen.url === 'https://api.gumroad.com/v2/licenses/verify' && seen.o.method === 'POST' && seen.o.body === 'product_id=prod_test%3D%3D&license_key=ABCD-1234&increment_uses_count=true', seen && seen.o.body);
+    await g1.run("checkKey('ABCD-1234')");
+    check('Gumroad: later checks on the same device do not count another use', seen.o.body.endsWith('increment_uses_count=false'), seen.o.body);
+    {
+      const st4 = seed(trades);
+      const g4 = boot(st4, { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => Object.assign(P(), { uses: 4 }) }) });
+      const r4 = await g4.run("checkKey('ABCD-1234')");
+      check('Gumroad: a 4th device is refused with the device-limit message', r4.ok === false && g4.run('isPro()') === false && /already on 3 devices/.test(r4.msg) && !st4.get(KEY + '.license'), JSON.stringify(r4));
+      const g3 = boot(seed(trades), { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => Object.assign(P(), { uses: 3 }) }) });
+      check('Gumroad: the 3rd device is allowed', (await g3.run("checkKey('ABCD-1234')")).ok === true, '');
+    }
+    for (const [label, over] of [['cancelled', { subscription_cancelled_at: '2027-02-01T00:00:00Z' }], ['ended', { subscription_ended_at: '2027-02-01T00:00:00Z' }], ['failed to renew', { subscription_failed_at: '2027-02-01T00:00:00Z' }], ['refunded', { refunded: true }], ['charged back', { chargebacked: true }]]) {
+      const g = boot(st, { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => P(over) }) });
+      const r = await g.run("checkKey('ABCD-1234')");
+      check('Gumroad: ' + label + ' membership goes back to Free', r.ok === false && g.run('isPro()') === false, JSON.stringify(r));
+    }
+    const g404 = boot(st, { script: GUM, fetch: async () => ({ ok: false, status: 404, json: async () => ({ success: false, message: 'That license does not exist for the provided product.' }) }) });
+    const r404 = await g404.run("checkKey('WRONG')");
+    check('Gumroad: unknown key is refused', r404.ok === false && g404.run('isPro()') === false, JSON.stringify(r404));
+    const gOff = boot(st, { script: GUM, fetch: async () => { throw new Error('offline'); } });
+    gOff.run("lic={key:'ABCD-1234',ok:true,at:Date.now()};saveLic()");
+    const rOff = await gOff.run("checkKey('ABCD-1234')");
+    check('Gumroad: offline keeps the last good answer', rOff.ok === null && gOff.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(rOff));
+  }
+  // Built-in 14-day Plus trial
+  {
+    const st = seed(trades); const before = st.get(KEY);
+    const b = boot(st, { script: ONTRIAL });
+    b.run("view='stats';render()");
+    check('Trial: new install gets 14 days of Plus, no key', b.run('isPro()') === true && b.run('trialLeft()') === 14 && b.app().includes('Time of day') && b.app().includes('>Plus trial<'), String(b.run('trialLeft()')));
+    check('Trial: start date saved under its own key, journal untouched', !!st.get(KEY + '.trial') && st.get(KEY) === before, '');
+    st.set(KEY + '.trial', String(Date.UTC(2026, 9, 1)));
+    const b2 = boot(st, { script: ONTRIAL });
+    b2.run("view='stats';render()");
+    check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Plus') && JSON.parse(st.get(KEY)).trades.length === 2, '');
+  }
+  // Polar: request shape and 3-device cap
+  {
+    const calls = [];
+    let actReply = { status: 200, body: { id: 'act-9', license_key: { status: 'granted' } } };
+    const f = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); const isAct = /\/activate$/.test(url), isDe = /\/deactivate$/.test(url); const r = isAct ? actReply : isDe ? { status: 204, body: null } : { status: 200, body: { status: 'granted' } }; return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body }; };
+    const st = seed([]);
+    const b = boot(st, { script: ON, fetch: f });
+    const r1 = await b.run("checkKey('KEY1')");
+    const a = calls[0];
+    check('Polar: first check activates this device with key, organization ID and a device label', r1.ok === true && a.url === 'https://api.polar.sh/v1/customer-portal/license-keys/activate' && a.body.key === 'KEY1' && a.body.organization_id === 'org-test' && typeof a.body.label === 'string' && a.body.label.length > 0, JSON.stringify(a));
+    check('Polar: activation id saved with the key', JSON.parse(st.get(KEY + '.license')).act === 'act-9', st.get(KEY + '.license'));
+    await b.run("checkKey('KEY1')");
+    const v = calls[1];
+    check('Polar: later checks validate this device\'s activation', v.url === 'https://api.polar.sh/v1/customer-portal/license-keys/validate' && v.body.activation_id === 'act-9' && v.body.key === 'KEY1', JSON.stringify(v));
+    await b.run('removeKey()');
+    const d = calls[2];
+    check('Polar: Remove key frees this device\'s slot, then clears the key', d && d.url === 'https://api.polar.sh/v1/customer-portal/license-keys/deactivate' && d.body.activation_id === 'act-9' && !st.get(KEY + '.license'), JSON.stringify(d));
+    actReply = { status: 403, body: { error: 'NotPermitted', detail: 'License key activation limit reached' } };
+    const r4 = await b.run("checkKey('KEY1')");
+    check('Polar: a 4th device is refused (403) with a clear message and stays Free', r4.ok === false && b.run('isPro()') === false && /already on 3 devices/.test(r4.msg) && /Remove key/.test(r4.msg) && !st.get(KEY + '.license'), JSON.stringify(r4));
+  }
+  {
+    // Activation removed elsewhere (customer portal): validate 404 -> Free, and entering the key again re-activates
+    const st = seed([]); st.set(KEY + '.license', JSON.stringify({ key: 'K2', ok: true, act: 'gone', at: Date.now() }));
+    const urls = [];
+    const b = boot(st, { script: ON, fetch: async (url) => { urls.push(url); return /\/activate$/.test(url) ? { ok: true, status: 200, json: async () => ({ id: 'act-new', license_key: { status: 'granted' } }) } : { ok: false, status: 404, json: async () => ({ error: 'ResourceNotFound' }) }; } });
+    const r = await b.run("checkKey('K2')");
+    const r2 = await b.run("checkKey('K2')");
+    check('Polar: removed activation goes to Free, re-entering the key activates again', r.ok === false && r2.ok === true && /\/activate$/.test(urls[1]) && JSON.parse(st.get(KEY + '.license')).act === 'act-new', JSON.stringify(urls));
+  }
+  {
+    // Remove key while offline asks first; saying no keeps the key
+    const st = seed([]); st.set(KEY + '.license', JSON.stringify({ key: 'K3', ok: true, act: 'a3', at: Date.now() }));
+    let asked = 0;
+    const b = boot(st, { script: ON, confirm: () => { asked++; return false; }, fetch: async () => { throw new Error('offline'); } });
+    await b.run('removeKey()');
+    check('Polar: Remove key offline asks first, and No keeps the key', asked === 1 && JSON.parse(st.get(KEY + '.license')).key === 'K3', String(asked));
+  }
+  {
+    // devices:0 turns the cap off: plain validate, no activation
+    let url = '';
+    const NOCAP = ON.replace('devices:3}', 'devices:0}');
+    const b = boot(seed([]), { script: NOCAP, fetch: async (u) => { url = u; return { ok: true, status: 200, json: async () => ({ status: 'granted' }) }; } });
+    const r = await b.run("checkKey('K4')");
+    check('Device cap off (devices:0): plain validate, no activation', r.ok === true && /\/validate$/.test(url), url);
+  }
+}
+
+sellTests().catch((e) => check('Selling tests ran', false, String(e))).then(() => {
+  let pass = 0;
+  for (const r of results) { if (r.pass) pass++; console.log((r.pass ? 'PASS ' : 'FAIL ') + r.name + (r.detail ? '  [' + r.detail + ']' : '')); }
+  console.log(`\n${file}: ${pass}/${results.length} passed`);
+});

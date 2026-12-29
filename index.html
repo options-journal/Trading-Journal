@@ -3,6 +3,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>TradeLeak</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="theme-color" content="#2563eb">
 <style>
 :root { --bg: #f4f5f7; --card: #fff; --tx: #14171c; --mut: #6b7280; --bd: #e3e6ea; --ac: #2563eb; --up: #0f9d58; --dn: #d93025; box-sizing: border-box; padding-top: env(safe-area-inset-top,0px); padding-bottom: env(safe-area-inset-bottom,0px); }
 @media (prefers-color-scheme: dark) {
@@ -84,6 +87,73 @@ const fd=d=>d?new Date(d+'T00:00').toLocaleDateString(undefined,{month:'short',d
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
+// ---- SELLING SWITCH: Free vs Plus. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
+// The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
+// provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
+const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14,devices:3};
+const LIC=K+'.license';
+let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
+if(!lic||typeof lic!=='object')lic=null;
+// Built-in Plus trial: every new install gets trialDays of Plus with no card. Starts the first time the app opens with selling on.
+const TRIAL=K+'.trial';
+let trialAt=0;if(SELL.on&&SELL.trialDays>0){try{trialAt=Number(localStorage.getItem(TRIAL))||0;if(!trialAt){trialAt=Date.now();localStorage.setItem(TRIAL,String(trialAt))}}catch(e){trialAt=0}}
+const trialLeft=()=>trialAt?Math.max(0,Math.ceil((trialAt+SELL.trialDays*864e5-Date.now())/864e5)):0;
+const keyPro=()=>!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.offlineDays*864e5);
+const isPro=()=>!SELL.on||keyPro()||trialLeft()>0;
+function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localStorage.removeItem(LIC)}catch(e){}}
+// Asks Polar whether a key is active. 200 + granted = Plus. 404/422 = not active (Polar revokes the key when a subscription ends).
+// Network trouble or a server error keeps the last answer, so being offline never locks a paying user out (for up to offlineDays).
+// Gumroad: a membership key is active unless the purchase was refunded or charged back, or the membership ended,
+// was cancelled or failed to renew (Gumroad sets those dates when access should stop, and clears them on renewal).
+const gumroadActive=j=>{const p=j&&j.purchase;return !!(j&&j.success&&p&&!p.refunded&&!p.chargebacked&&!p.disputed&&!p.subscription_ended_at&&!p.subscription_cancelled_at&&!p.subscription_failed_at)};
+// Device cap: each key works on up to SELL.devices devices (0 = no cap).
+// Polar: the app activates the key once per device and stores the activation id; Polar refuses past the limit set on the
+// License Keys benefit (Limit Activations). Remove key frees this device's slot. Rechecks validate that activation.
+// Gumroad: the first check on a device adds 1 to the key's use count; past the cap the key is refused. Gumroad has no
+// public way to free a slot, so the seller resets the Uses count on the sale when a customer changes devices.
+const polarUrl=what=>SELL.api.replace(/\/validate$/,'/'+what);
+const deviceLabel=()=>{const u=String((typeof navigator!=='undefined'&&navigator.userAgent)||'');const d=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':'Browser';return d+', added '+new Date().toISOString().slice(0,10)};
+const capMsg=()=>`This key is already on ${SELL.devices} devices. On a device you no longer use, open Your plan and tap Remove key, then try again.${SELL.support?' Lost a device? Email '+SELL.support+'.':''}`;
+async function checkKey(key){
+  key=String(key||'').trim();if(!key)return{ok:false,msg:'Enter your license key.'};
+  const gum=SELL.provider==='gumroad',cap=Number(SELL.devices)>0;
+  const same=!!(lic&&lic.key===key);
+  const post=(url,body,form)=>fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json',Accept:'application/json'},body});
+  const off={ok:null,msg:"Couldn't reach the license server. Check your connection and try again."};
+  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Plus again."}};
+  const good=extra=>{lic=Object.assign({key,ok:true,at:Date.now()},extra||{});saveLic();return{ok:true,msg:'Plus is active. Thanks for subscribing!'}};
+  let res,j=null;
+  if(gum){
+    const count=cap&&!(same&&lic.counted);
+    try{res=await post(SELL.gumroadApi,'product_id='+encodeURIComponent(SELL.gumroadProduct)+'&license_key='+encodeURIComponent(key)+'&increment_uses_count='+(count?'true':'false'),true)}catch(e){return off}
+    try{j=await res.json()}catch(e){}
+    if(res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Plus again."}}
+    if(res.ok&&gumroadActive(j)){
+      if(count&&Number(j.uses)>SELL.devices)return{ok:false,msg:capMsg()};
+      return good(cap?{counted:true}:null)}
+    if(res.status===404||res.status===422)return dead();
+    return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+  }
+  // Polar
+  if(cap&&!(same&&lic.act)){
+    try{res=await post(polarUrl('activate'),JSON.stringify({key,organization_id:SELL.orgId,label:deviceLabel()}))}catch(e){return off}
+    try{j=await res.json()}catch(e){}
+    if(res.ok&&j&&j.id&&(!j.license_key||j.license_key.status==='granted'))return good({act:j.id});
+    if(res.status===403)return{ok:false,msg:"This key couldn't be added to this device. Either it's already on "+SELL.devices+" devices or its subscription has ended. "+capMsg().replace(/^[^.]*\. /,'')};
+    if(res.status===404||res.status===422)return dead();
+    return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+  }
+  const body={key,organization_id:SELL.orgId};if(cap)body.activation_id=lic.act;
+  try{res=await post(SELL.api,JSON.stringify(body))}catch(e){return off}
+  try{j=await res.json()}catch(e){}
+  if(res.ok&&j&&j.status==='granted')return good(cap?{act:lic.act}:null);
+  if(res.status===404||res.status===422)return dead();
+  return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+}
+// Re-checks a saved key every few days, so a cancelled subscription goes back to Free.
+async function recheck(){if(!SELL.on||!lic||!lic.key||Date.now()-(Number(lic.at)||0)<SELL.recheckDays*864e5)return;const was=isPro();await checkKey(lic.key);if(isPro()!==was)render()}
+const proNote=what=>`<div class="card"><div class="row"><span><b>${what}</b><br><span class="mut" style="font-size:13px">Part of TradeLeak Plus.</span></span><button class="btn p" onclick="planSheet()">See Plus</button></div></div>`;
+const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${keyPro()?'Plus':trialLeft()>0?'Plus trial':'Free'}</button>`:'';
 // Checks and cleans a data object. strict=true (restore): refuse if any trade is bad. strict=false (load): keep going, repair structure.
 function normalize(o,strict){
   const errs=[];
@@ -202,17 +272,103 @@ function costSec(){
     const head=m.total>0?`<div class="k">Mistakes cost you about</div><div class="v dn" style="font-size:28px">${money(m.total)}</div>`:`<div class="k">Your tagged trades did better than your clean ones by</div><div class="v up" style="font-size:28px">${money(-m.total)}</div>`;
     const basis=(m.clean.length?`Compared with your ${m.clean.length} clean trade${m.clean.length===1?'':'s'} (no mistake tags), which averaged ${money(m.base)}.${m.clean.length<5?' Small sample, so treat this as a rough guide.':''}`:'No clean trades in this period yet, so this compares with breaking even.')+' A trade with two tags splits its cost between them.';
     const rows=m.rows.map(o=>`<div class="card"><div class="row"><b>${esc(o.tag)}</b><b class="${o.cost>0?'dn':'up'}">${o.cost>0?money(-o.cost):'+'+money(-o.cost)}</b></div><div class="row mut" style="font-size:13px;margin-top:4px"><span>${o.n} trade${o.n===1?'':'s'} · ${Math.round(o.w/o.n*100)}% win</span><span>P&L ${money(o.p)}</span></div></div>`).join('');
-    body=`<div class="card">${head}<div class="mut" style="font-size:12px;margin-top:6px">${basis}</div></div>${rows}`;
+    const sh=m.total>0?`<div class="acts" style="margin-top:8px"><button class="btn" onclick="shareCard()">Share as picture</button></div>`:'';
+    body=`<div class="card">${head}<div class="mut" style="font-size:12px;margin-top:6px">${basis}</div>${sh}</div>${rows}`;
+    if(!isPro())body=`<div class="card">${head}${sh}</div>${proNote('See which mistakes cost you the most')}`;
   }
   return `<div class="sec">What your mistakes cost</div>${tabs}${body}`;
 }
+// ---- Share card: a square picture of what mistakes cost, for posting. Money totals and the tag name only: no tickers, trades or dates.
+const RANGE_TXT={week:'this week',month:'this month',all:'so far'};
+function shareInfo(r){
+  const m=mistakeCost(r);if(!m.tagged.length||!(m.total>0))return null;
+  const top=isPro()?m.rows.find(o=>o.cost>0):null,when=RANGE_TXT[r]||'';
+  const lines=[`My trading mistakes cost me about ${money(m.total)} ${when}.`];
+  if(top)lines.push(`Biggest leak: ${top.tag}, about ${money(top.cost)}.`);
+  return{when,total:m.total,top:top?{tag:String(top.tag).slice(0,24),cost:top.cost}:null,lines};
+}
+function drawShare(info){
+  const c=document.createElement('canvas');c.width=c.height=1080;const g=c.getContext('2d');
+  const F='-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif';
+  g.fillStyle='#0e1013';g.fillRect(0,0,1080,1080);
+  g.fillStyle='#5b8cff';g.font='700 52px '+F;g.textAlign='left';g.fillText('TradeLeak',80,130);
+  g.fillStyle='#8b93a1';g.font='500 44px '+F;g.fillText('My trading mistakes cost me',80,360);
+  g.fillStyle='#ff6b60';g.font='800 150px '+F;g.fillText(money(info.total),80,520);
+  g.fillStyle='#eceef1';g.font='500 48px '+F;g.fillText(info.when,80,600);
+  if(info.top){g.fillStyle='#171a20';g.fillRect(80,680,920,150);g.fillStyle='#8b93a1';g.font='500 36px '+F;g.fillText('Biggest leak',120,740);
+    g.fillStyle='#eceef1';g.font='700 48px '+F;g.fillText(info.top.tag,120,800);g.fillStyle='#ff6b60';g.textAlign='right';g.fillText('-'+money(info.top.cost).replace('-',''),960,800);g.textAlign='left'}
+  g.fillStyle='#8b93a1';g.font='500 34px '+F;g.fillText('Find your leaks'+(SELL.site?': '+SELL.site:' with TradeLeak'),80,1000);
+  return c;
+}
+async function shareCard(){
+  const info=shareInfo(costRange);if(!info)return;
+  let blob=null;try{const c=drawShare(info);blob=await new Promise(res=>c.toBlob(res,'image/png'))}catch(e){}
+  if(!blob){alert('This browser could not make the picture.');return}
+  const name='tradeleak-'+today()+'.png',text=info.lines.join(' ')+(SELL.site?' '+SELL.site:'');
+  try{const file=new File([blob],name,{type:'image/png'});if(navigator.canShare&&navigator.canShare({files:[file]})){await navigator.share({files:[file],text});return}}
+  catch(e){if(e&&e.name==='AbortError')return}
+  try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
+  catch(e){alert('This browser could not save the picture.')}
+}
+// ---- Performance: equity curve (Free) plus profit factor, expectancy, drawdown, streaks and breakdowns (Plus) ----
+const dayDiff=(a,b)=>Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/864e5);
+function perfStats(cl){
+  const a=cl.filter(x=>closeDate(x.t)).slice().sort((u,w)=>closeDate(u.t).localeCompare(closeDate(w.t)));
+  const wins=a.filter(x=>x.c.pnl>0),loss=a.filter(x=>x.c.pnl<0);
+  const gw=r2(wins.reduce((q,x)=>q+x.c.pnl,0)),gl=r2(-loss.reduce((q,x)=>q+x.c.pnl,0));
+  let eq=0,peak=0,dd=0,cw=0,cl2=0,bw=0,bl=0;const curve=[];
+  a.forEach(x=>{eq=r2(eq+x.c.pnl);curve.push({d:closeDate(x.t),v:eq});peak=Math.max(peak,eq);dd=Math.max(dd,r2(peak-eq));
+    if(x.c.pnl>0){cw++;cl2=0;bw=Math.max(bw,cw)}else if(x.c.pnl<0){cl2++;cw=0;bl=Math.max(bl,cl2)}else{cw=0;cl2=0}});
+  const holds=a.filter(x=>DATE_RE.test(x.t.date||'')).map(x=>dayDiff(x.t.date,closeDate(x.t)));
+  return{n:a.length,net:eq,gw,gl,pf:gl>0?r2(gw/gl):(gw>0?Infinity:null),exp:a.length?r2(eq/a.length):0,
+    best:a.length?Math.max(...a.map(x=>x.c.pnl)):0,worst:a.length?Math.min(...a.map(x=>x.c.pnl)):0,
+    dd,bw,bl,hold:holds.length?r2(holds.reduce((q,v)=>q+v,0)/holds.length):null,curve};
+}
+const DTE_B=[['0DTE',0,0],['1-2 days',1,2],['3-7 days',3,7],['8-30 days',8,30],['31+ days',31,1e9]];
+const dteOf=t=>DATE_RE.test(t.date||'')&&DATE_RE.test(t.exp||'')?dayDiff(t.date,t.exp):null;
+const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+function curveSvg(curve){
+  if(curve.length<2)return '<div class="mut" style="font-size:13px">Close a few more trades to see your equity curve.</div>';
+  const W=320,H=110,P=6,vs=[0,...curve.map(x=>x.v)],mn=Math.min(...vs),mx=Math.max(...vs),rg=mx-mn||1;
+  const X=i=>P+i*(W-2*P)/(curve.length),Y=v=>H-P-(v-mn)*(H-2*P)/rg;
+  const pts=[[X(0),Y(0)],...curve.map((x,i)=>[X(i+1),Y(x.v)])].map(p=>p[0].toFixed(1)+','+p[1].toFixed(1)).join(' ');
+  const last=curve[curve.length-1].v;
+  return `<svg viewBox="0 0 ${W} ${H}" width="100%" height="${H}" role="img" aria-label="Equity curve ending at ${money(last)}" style="display:block"><line x1="${P}" x2="${W-P}" y1="${Y(0).toFixed(1)}" y2="${Y(0).toFixed(1)}" stroke="var(--bd)" stroke-dasharray="3 3"/><polyline fill="none" stroke="${last>=0?'var(--up)':'var(--dn)'}" stroke-width="2.5" stroke-linejoin="round" points="${pts}"/></svg>`;
+}
+function perfSec(cl,card){
+  const p=perfStats(cl);
+  const head=`<div class="sec">Performance</div><div class="card"><div class="row"><b>Equity curve</b><b class="${cls(p.net)}">${p.n?money(p.net):'–'}</b></div><div style="margin-top:8px">${curveSvg(p.curve)}</div><div class="mut" style="font-size:12px">Running realized P&L, one point per closed trade.</div></div>`;
+  if(!p.n)return head;
+  if(!isPro())return head+proNote('Profit factor, drawdown, streaks, results by days to expiration');
+  const pf=p.pf===Infinity?'∞':p.pf==null?'–':p.pf.toFixed(2);
+  const k=(l,v,c)=>`<div class="card"><div class="k">${l}</div><div class="v ${c||''}">${v}</div></div>`;
+  const grid=`<div class="grid">${k('Profit factor',pf,p.pf>=1?'up':p.pf!=null?'dn':'')}${k('Expectancy / trade',money(p.exp),cls(p.exp))}${k('Biggest win',money(p.best),'up')}${k('Biggest loss',money(p.worst),'dn')}${k('Max drawdown',p.dd?money(-p.dd):'$0.00',p.dd?'dn':'')}${k('Avg days held',p.hold==null?'–':p.hold)}${k('Longest win streak',p.bw)}${k('Longest loss streak',p.bl)}</div>`;
+  const dte=DTE_B.map(([l,lo,hi])=>({l,a:cl.filter(x=>{const d=dteOf(x.t);return d!=null&&d>=lo&&d<=hi})})).filter(o=>o.a.length);
+  const tk={};cl.forEach(x=>(tk[x.t.ticker]=tk[x.t.ticker]||[]).push(x));
+  const tks=Object.entries(tk).map(([t,a])=>({t,a,p:stat(a).p})).sort((u,w)=>w.p-u.p);
+  const tkShow=tks.length>6?tks.slice(0,3).concat(tks.slice(-3)):tks;
+  const wd=[1,2,3,4,5].map(i=>({l:WD[i],a:cl.filter(x=>DATE_RE.test(x.t.date||'')&&new Date(x.t.date+'T12:00').getDay()===i)})).filter(o=>o.a.length);
+  return head+grid+(dte.length?`<div class="sec">By days to expiration <span class="mut" style="font-weight:400;font-size:12px">(at entry)</span></div>${dte.map(o=>card(o.l,o.a)).join('')}`:'')
+    +`<div class="sec">By ticker <span class="mut" style="font-weight:400;font-size:12px">(${tks.length>6?'best 3 and worst 3':'best first'})</span></div>${tkShow.map(o=>card(esc(o.t),o.a)).join('')}`
+    +(wd.length?`<div class="sec">By weekday <span class="mut" style="font-weight:400;font-size:12px">(entry day)</span></div>${wd.map(o=>card(o.l,o.a)).join('')}`:'');
+}
+// ---- Free plan: Calendar and Stats are Plus. Free sees what it's missing, with this month's mistake total as the hook.
+function proPage(v){
+  const hdr=`<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}`;
+  const m=mistakeCost('month');
+  const hook=m.total>0?`<div class="card"><div class="k">This month your tagged mistakes cost you about</div><div class="v dn" style="font-size:28px">${money(m.total)}</div><div class="acts" style="margin-top:8px"><button class="btn" onclick="costRange='month';shareCard()">Share as picture</button></div></div>`:'';
+  const what=v==='cal'?['A calendar of green and red days','A daily journal: notes, mood and whether you followed your plan','Red flags on days you broke a rule']:['Which mistake costs you the most, this week, month and all time','Equity curve, profit factor, drawdown and streaks','Results by setup, time of day, days to expiration, ticker and weekday','Daily loss and trade limits with a warning before you trade'];
+  return hdr+hook+`<div class="card"><b style="font-size:18px">${v==='cal'?'Calendar':'Stats'} is part of TradeLeak Plus</b><ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.7">${what.map(x=>`<li>${x}</li>`).join('')}</ul><div class="acts"><button class="btn p" onclick="planSheet()">See Plus</button></div><div class="mut" style="font-size:12px;margin-top:8px">Every trade you log on Free stays yours, and Plus shows all of it the moment you upgrade.</div></div>`;
+}
 function setupSec(cl,card){
+  if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
   const ss=allSetups().map(x=>({x,a:cl.filter(y=>y.t.setup===x)})).filter(o=>o.a.length).sort((u,w)=>stat(w.a).p-stat(u.a).p);
   if(!ss.length)return `<div class="sec">By setup</div><div class="mut" style="font-size:13px">No setups yet. Pick one when you log a trade (Breakout, Pullback...) to see which kinds of trades make you money.</div>`;
   const none=cl.filter(y=>!y.t.setup);
   return `<div class="sec">By setup <span class="mut" style="font-weight:400;font-size:12px">(best first)</span></div>${ss.map(o=>card(esc(o.x),o.a)).join('')}${none.length?card('No setup',none):''}`;
 }
 function weekCard(){
+  if(!isPro())return '';
   const ws=weekStart(),t0=today();
   const cl=S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed&&inRange(closeDate(x.t),'week'));
   const opened=S.trades.filter(t=>t.date>=ws&&t.date<=t0).length;
@@ -246,6 +402,7 @@ function guardMsgs(){
   return m;
 }
 function guardCard(forForm){
+  if(!isPro())return '';
   const m=guardMsgs();if(!m.length)return '';
   return `<div class="card warn"><b class="dn">⚠ ${forForm?'Rule check before you trade':'Daily limit reached'}</b>${m.map(x=>`<div style="font-size:14px;margin-top:4px">${x}</div>`).join('')}<div class="mut" style="font-size:13px;margin-top:6px">${forForm?'Your rules say stop for today. If you log this trade anyway, today counts as a rule-break day.':'Your rules say stop for today. Close the app and step away.'}</div></div>`;
 }
@@ -281,6 +438,65 @@ function robinhoodToLines(text,skip){
   out.forEach((x,i)=>x.i=i);out.sort((a,b)=>a.d.localeCompare(b.d)||a.i-b.i);
   return{lines:out.map(x=>[x.a,x.tk,x.strike,x.ty,x.exp,x.q,x.pr,x.f,x.d].join(', ')),sk,opt,skipped:{days:skipped.days.size,rows:skipped.rows}};
 }
+// ---- Any broker's CSV (beta): pick the columns, options are read from the description or symbol ----
+const MON={jan:1,feb:2,mar:3,apr:4,may:5,jun:6,jul:7,aug:8,sep:9,oct:10,nov:11,dec:12};
+const y4=y=>{y=+y;return y<100?2000+y:y};
+function anyDate(s){s=String(s||'').trim();let m;
+  if(m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/))return m[1]+'-'+pad(+m[2])+'-'+pad(+m[3]);
+  if(m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/))return y4(m[3])+'-'+pad(+m[1])+'-'+pad(+m[2]);
+  if((m=s.match(/^([A-Za-z]{3})[a-z]*\.? (\d{1,2}),? (\d{4})/))&&MON[m[1].toLowerCase()])return m[3]+'-'+pad(MON[m[1].toLowerCase()])+'-'+pad(+m[2]);
+  return ''}
+// Reads an option from text like "SPY 251219C00600000" (OCC), "SPY 12/19/2025 600.00 C", "SPY Dec 19 2025 600 Call" or "SPY 19 DEC 25 600 CALL".
+function parseOpt(s){s=String(s||'').toUpperCase().replace(/\s+/g,' ').trim();let m;
+  if(m=s.match(/\b([A-Z]{1,6})\s*(\d{2})(\d{2})(\d{2})([CP])(\d{8})\b/))return{tk:m[1],exp:'20'+m[2]+'-'+m[3]+'-'+m[4],ty:m[5]==='C'?'CALL':'PUT',strike:+m[6]/1000};
+  if(m=s.match(/\b([A-Z]{1,6})\s+(\d{1,2})\/(\d{1,2})\/(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))return{tk:m[1],exp:y4(m[4])+'-'+pad(+m[2])+'-'+pad(+m[3]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  if((m=s.match(/\b([A-Z]{1,6})\s+([A-Z]{3})\s+(\d{1,2}),?\s+(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))&&MON[m[2].toLowerCase()])return{tk:m[1],exp:y4(m[4])+'-'+pad(MON[m[2].toLowerCase()])+'-'+pad(+m[3]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  if((m=s.match(/\b([A-Z]{1,6})\s+(\d{1,2})\s+([A-Z]{3})\s+(\d{2,4})\s+\$?([\d,]+(?:\.\d+)?)\s+(C|P|CALL|PUT)\b/))&&MON[m[3].toLowerCase()])return{tk:m[1],exp:y4(m[4])+'-'+pad(MON[m[3].toLowerCase()])+'-'+pad(+m[2]),ty:m[6][0]==='C'?'CALL':'PUT',strike:parseFloat(m[5].replace(/,/g,''))};
+  return null}
+function actOf(s){s=String(s||'').toUpperCase();
+  if(/SELL TO OPEN|BUY TO CLOSE|\bSTO\b|\bBTC\b/.test(s))return 'short';
+  if(/EXPIR/.test(s))return 'EXP';
+  if(/BUY|BOUGHT|\bBTO\b/.test(s))return 'BUY';
+  if(/SELL|SOLD|\bSTC\b/.test(s))return 'SELL';
+  return ''}
+const GEN_F=[['date','Trade date',/^(trade |activity |run |transaction )?date|^date$|time/],['act','Buy / sell (action)',/action|side|type|trans|activity/],['sym','Option symbol or description',/symbol|description|instrument|security|contract/],['qty','Quantity',/qty|quantity|contracts|shares/],['price','Price',/price|fill/],['fees','Fees (optional)',/fee|commission/]];
+function genGuess(h){const used=new Set(),g={};GEN_F.forEach(([k,,re])=>{const i=h.findIndex((x,j)=>!used.has(j)&&re.test(x.trim().toLowerCase()));g[k]=i;if(i>=0)used.add(i)});return g}
+function genericToLines(text,map){
+  const rows=parseCSV(String(text||'').replace(/^\uFEFF/,''));if(rows.length<2)return{err:'The file has no rows.'};
+  const out=[],sk={short:0,other:0,stock:0};
+  rows.slice(1).forEach(r=>{
+    const g=k=>map[k]>=0?String(r[map[k]]||''):'';
+    const o=parseOpt(g('sym'))||parseOpt(g('act')+' '+g('sym'));
+    if(!o){sk.stock++;return}
+    let a=actOf(g('act'));if(!a)a=actOf(g('sym'));
+    if(a==='short'){sk.short++;return}
+    const date=anyDate(g('date')),qty=Math.abs(csvNum(g('qty'))),pr=a==='EXP'?0:Math.abs(csvNum(g('price'))),fee=map.fees>=0?Math.abs(csvNum(g('fees')))||0:0;
+    if(!date||!(qty>0)||!a||isNaN(pr)){sk.other++;return}
+    out.push({d:date,o:a==='BUY'?0:1,line:[a==='EXP'?'SELL':a,o.tk,o.strike,o.ty,o.exp,qty,pr,r2(fee),date].join(', ')});
+  });
+  out.forEach((x,i)=>x.i=i);out.sort((u,w)=>u.d.localeCompare(w.d)||u.o-w.o||u.i-w.i);
+  return{lines:out.map(x=>x.line),sk};
+}
+let genText='',genHead=[];
+function genFile(inp){
+  if(!isPro()){planSheet();return}
+  const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();
+  rd.onload=()=>{genText=String(rd.result||'');const rows=parseCSV(genText.replace(/^\uFEFF/,''));genHead=rows[0]||[];genMapUI()};
+  rd.readAsText(f);inp.value='';
+}
+function genMapUI(){
+  const g=genGuess(genHead),opts=sel=>'<option value="-1">(none)</option>'+genHead.map((h,i)=>`<option value="${i}"${sel===i?' selected':''}>${esc(h)}</option>`).join('');
+  $('#imr').innerHTML=`<div class="card"><b>Match your file's columns</b><div class="mut" style="font-size:12px;margin-top:2px">We guessed from the headers. Fix any that look wrong, then read the file.</div>${GEN_F.map(([k,l])=>`<label>${l}</label><select id="gm_${k}" class="btn" style="width:100%;text-align:left">${opts(g[k])}</select>`).join('')}<div class="acts"><button class="btn p" onclick="genRun()">Read file</button></div></div>`;
+}
+function genRun(){
+  const map={};GEN_F.forEach(([k])=>map[k]=parseInt($('#gm_'+k).value,10));
+  if(map.date<0||map.sym<0||map.qty<0||map.price<0){$('#imr').insertAdjacentHTML('afterbegin','<div class="card dn">Pick at least the date, symbol, quantity and price columns.</div>');return}
+  const r=genericToLines(genText,map);
+  if(r.err){$('#imr').innerHTML='<div class="card dn">'+esc(r.err)+'</div>';return}
+  if(!r.lines.length){$('#imr').insertAdjacentHTML('afterbegin',`<div class="card">No options buys or sells found. ${r.sk.stock} row(s) had no option symbol we could read${r.sk.short?', '+r.sk.short+' were short options (not supported yet)':''}.</div>`);return}
+  $('#imp').value=r.lines.join('\n');impAllow=new Set();previewImport();
+  $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>File read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below. Check the preview before saving.${r.sk.stock?' Skipped '+r.sk.stock+' non-option row(s).':''}${r.sk.short?' Skipped '+r.sk.short+' short-option row(s).':''}${r.sk.other?' Skipped '+r.sk.other+' row(s) we could not read.':''}</div>`);
+}
 let rhText='',rhSkip=true;
 const journalDays=()=>{const d=new Set();S.trades.forEach(t=>{if(t.date)d.add(t.date);t.sells.forEach(x=>d.add(x.date))});return d};
 function rhRun(){
@@ -295,6 +511,7 @@ function rhNote(r){
     $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>Robinhood report read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below (orders filled in pieces are merged into one trade).${r.skipped.days?' Skipped '+r.skipped.days+' day'+(r.skipped.days===1?'':'s')+' you already have in your journal.':''}${r.sk.short?' '+r.sk.short+' short-option row(s) skipped (selling options isn\'t supported yet).':''}${r.sk.other?' '+r.sk.other+' row(s) couldn\'t be read.':''}${jd?`<label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--tx)"><input type="checkbox" style="width:auto" ${rhSkip?'checked':''} onchange="rhSkip=this.checked;rhRun()"> Skip days already in my journal (recommended)</label>`:''} Check the preview, then confirm.</div>`);
 }
 function rhFile(inp){
+  if(!isPro()){planSheet();return}
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
   rd.onload=()=>{rhText=String(rd.result||'');rhSkip=true;rhRun()};
@@ -302,6 +519,7 @@ function rhFile(inp){
 }
 function vsw(){return `<div class="vsw">${[['trades','Trades'],['cal','Calendar'],['stats','Stats']].map(([v,l])=>`<button class="tab ${view===v?'on':''}" onclick="view='${v}';render()">${l}</button>`).join('')}</div>`}
 function calView(){
+  if(!isPro())return proPage('cal');
   const map={};
   S.trades.forEach(t=>t.sells.forEach(s=>{const e=map[s.date]=map[s.date]||{pnl:0,items:[]};const p=sellPnl(t,s);e.pnl+=p;e.items.push({t,s,p})}));
   const cnt={};S.trades.forEach(t=>{if(t.date)cnt[t.date]=(cnt[t.date]||0)+1});
@@ -311,7 +529,7 @@ function calView(){
   for(let d=1;d<=dim;d++){const k=pre+pad(d),e=map[k],c=cnt[k]||0,rb=ruleBreak(k,di).length;mtr+=c;if(rb)rbm++;if(e){mt+=e.pnl;if(e.pnl>0)wd++;else if(e.pnl<0)ld++}
     cells+=`<div class="day ${e?(e.pnl>0?'gu':e.pnl<0?'gd':''):''} ${sel===k?'sel':''}" onclick="sel=sel==='${k}'?null:'${k}';render()"><div class="top"><span class="mut">${d}${hn(k)?'<i class="nd">●</i>':''}</span><span>${rb?'<i class="wn">!</i>':''}${c?`<span class="cnt">${c}</span>`:''}</span></div>${e?`<b class="${cls(e.pnl)}">${cmp(e.pnl)}</b>`:''}</div>`}
   const e=sel&&map[sel];
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="row" style="margin-bottom:8px"><button class="btn" onclick="mv(-1)">‹</button><b>${new Date(y,m,1).toLocaleDateString(undefined,{month:'long',year:'numeric'})}</b><button class="btn" onclick="mv(1)">›</button></div>
   <div class="card row"><div><div class="k">Month P&L · ${mtr} trade${mtr===1?'':'s'}</div><div class="v ${cls(mt)}">${money(mt)}</div></div><div style="text-align:right"><div class="k">Green / red days</div><div class="v"><span class="up">${wd}</span> / <span class="dn">${ld}</span></div>${(RULES().maxLoss||RULES().maxTrades)?`<div class="k dn">${rbm} rule-break day${rbm===1?'':'s'}</div>`:''}</div></div>
   <div class="cal">${['S','M','T','W','T','F','S'].map(x=>`<div class="dow">${x}</div>`).join('')}${cells}</div>
@@ -335,6 +553,7 @@ function saveNote(k,f,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n
 function setMood(k,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n.mood=n.mood===v?0:v;if(emptyN(n))delete S.notes[k];save();render()}
 function setFollow(k,v){S.notes=S.notes||{};const n=S.notes[k]=S.notes[k]||{};n.followed=n.followed===v?0:v;if(emptyN(n))delete S.notes[k];save();render()}
 function ruleBox(k,di){
+  if(!isPro())return '';
   const r=RULES();if(!r.maxLoss&&!r.maxTrades&&!r.goal)return '';
   const p=di.pnl[k]||0,c=di.cnt[k]||0,L=[];
   if(r.maxTrades)L.push(`<div class="row"><span>Trades opened</span><b class="${c>r.maxTrades?'dn':'up'}">${c} / ${r.maxTrades}</b></div>`);
@@ -343,6 +562,7 @@ function ruleBox(k,di){
   return `<div class="card" style="margin-top:14px"><b>Rules check</b><div style="display:grid;gap:6px;margin-top:8px">${L.join('')}</div></div>`;
 }
 function rulesForm(){
+  if(!isPro())return planSheet();
   const r=RULES();
   sheet(`<h1>Rules & goals</h1><div class="mut" style="font-size:13px">Leave a box empty to turn that rule off. Days that break a rule get a red ! on the calendar.</div>
   <label>Max loss per day ($)</label><input id="r_ml" type="number" inputmode="decimal" value="${r.maxLoss||''}">
@@ -355,6 +575,7 @@ function tagChips(){return allTags().map((x,i)=>`<button class="chip ${ftags.inc
 function togTag(i){const x=allTags()[i],j=ftags.indexOf(x);j<0?ftags.push(x):ftags.splice(j,1);$('#tagbox').innerHTML=tagChips()}
 function newTag(){const n=(prompt('New tag name')||'').trim();if(!n)return;S.customTags=S.customTags||[];if(!allTags().includes(n)){S.customTags.push(n);save()}if(!ftags.includes(n))ftags.push(n);$('#tagbox').innerHTML=tagChips()}
 function statsView(){
+  if(!isPro())return proPage('stats');
   const cl=S.trades.map(t=>({t,c:calc(t)})).filter(x=>x.c.closed);
   const di=dayInfo(),r=RULES(),noteOf=k=>(S.notes||{})[k]||{};
   const card=(label,a,sub)=>{const q=stat(a);return `<div class="card"><div class="row"><b>${label}</b><b class="${cls(q.p)}">${a.length?money(q.p):'–'}</b></div><div class="row mut" style="font-size:13px;margin-top:4px"><span>${q.n} trade${q.n===1?'':'s'}${a.length?' · '+Math.round(q.wr)+'% win':''}</span><span>${a.length?(q.pc>0?'+':'')+q.pc.toFixed(1)+'% avg':(sub||'')}</span></div></div>`};
@@ -372,8 +593,9 @@ function statsView(){
   if(hasR){disc+=dcard('Days within your rules',gd(k=>!ruleBreak(k,di).length))+dcard('Days you broke a rule',gd(k=>ruleBreak(k,di).length>0))}
   if(r.goal)disc+=dcard('Days you hit your goal',gd(k=>(di.pnl[k]||0)>=r.goal));
   if(anyF)disc+=dcard('Days you followed your plan',gd(k=>noteOf(k).followed===1))+dcard('Days you broke your plan',gd(k=>noteOf(k).followed===-1));
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
   <div class="card"><div class="row"><b>Rules & goals</b><button class="btn" onclick="rulesForm()">Edit</button></div><div class="mut" style="font-size:13px;margin-top:6px">${rtxt}</div></div>
+  ${perfSec(cl,card)}
   ${costSec()}
   <div class="sec">Time of day <span class="mut" style="font-weight:400;font-size:12px">(closed trades, by entry time ET)</span></div>
   ${card('☀️ Before 12 PM',am)}${card('🌙 12 PM or later',pm)}${na.length?card('No entry time logged',na,'add a time'):''}
@@ -403,7 +625,8 @@ function home(){
   let list=all.filter(x=>flt==='all'||(flt==='open'?!x.c.closed:x.c.closed)).sort((a,b)=>(b.t.date||'').localeCompare(a.t.date||''));
   if(view==='cal')return calView();if(view==='stats')return statsView();
   const ap=a=>a.length?a.reduce((q,x)=>q+x.c.pct,0)/a.length:null,pf=n=>n==null?'–':(n>0?'+':'')+n.toFixed(1)+'%';
-  return `<h1>TradeLeak <span style="display:flex;gap:6px"><button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
+  ${sampleBar()}
   <div class="grid">
    <div class="card"><div class="k">Realized P&L</div><div class="v ${cls(total)}">${money(total)}</div></div>
    <div class="card"><div class="k">Win rate (${closed.length} closed${even.length?', '+even.length+' even':''})</div><div class="v">${wr}</div></div>
@@ -419,7 +642,7 @@ function home(){
   <div class="tabs">${['all','open','closed'].map(f=>`<button class="tab ${flt===f?'on':''}" onclick="flt='${f}';render()">${f[0].toUpperCase()+f.slice(1)}${f==='open'?' ('+open.length+')':''}</button>`).join('')}</div>
   ${list.length?list.map(({t,c})=>`<div class="card item" onclick="cur='${t.id}';render();scrollTo(0,0)">
    <div class="row"><b>${title(t)}</b><span class="${cls(c.pnl)}" style="white-space:nowrap"><b>${c.sold?money(c.pnl):'Open'}</b>${c.sold?` <span style="font-size:13px">${c.pct>0?'+':''}${c.pct.toFixed(1)}%</span>`:''}</span></div>
-   <div class="row mut" style="font-size:13px;margin-top:4px"><span>Exp ${fd(t.exp)} · ${t.qty}x @ $${t.entry}${t.setup?' · '+esc(t.setup):''}</span><span${pastExp(t,c)?' class="dn"':''}>${c.closed?'Closed':(pastExp(t,c)?'\u26a0 past exp \u00b7 ':'')+c.rem+' of '+t.qty+' left'}</span></div>${((t.tags&&t.tags.length)||t.plan)?`<div class="mut" style="margin-top:4px;font-size:12px">${t.plan===1?'✅ ':t.plan===-1?'❌ ':''}${(t.tags||[]).map(esc).join(' · ')}</div>`:''}</div>`).join(''):`<div class="empty">No trades yet.<br>Tap + to log your first one.</div>`}
+   <div class="row mut" style="font-size:13px;margin-top:4px"><span>Exp ${fd(t.exp)} · ${t.qty}x @ $${t.entry}${t.setup?' · '+esc(t.setup):''}</span><span${pastExp(t,c)?' class="dn"':''}>${c.closed?'Closed':(pastExp(t,c)?'\u26a0 past exp \u00b7 ':'')+c.rem+' of '+t.qty+' left'}</span></div>${((t.tags&&t.tags.length)||t.plan)?`<div class="mut" style="margin-top:4px;font-size:12px">${t.plan===1?'✅ ':t.plan===-1?'❌ ':''}${(t.tags||[]).map(esc).join(' · ')}</div>`:''}</div>`).join(''):`${S.trades.length?'<div class="empty">No trades in this list.</div>':welcomeCard()}`}
   <button class="fab" onclick="tradeForm()">+</button>`;
 }
 function detail(t){
@@ -526,8 +749,10 @@ function dataSheet(){
   <label>Paste trade lines from Claude (one per line)</label>
   <textarea id="imp" rows="5" style="font-size:13px" oninput="impAllow=new Set();$('#imr').innerHTML=''" placeholder="BUY, NVDA, 237.5, CALL, 2026-10-05, 15, 0.84, 0.60, 2026-10-05"></textarea>
   <div class="mut" style="font-size:12px;margin-top:4px">Order: action, ticker, strike, call/put, expiration, contracts, price, fees, date, time (optional, ET like 09:54). Sells attach to the matching open trade. A TIME line adds an entry time to a buy you already imported.</div>
-  <label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
+  ${isPro()?`<label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
   <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>
+  <label style="margin-top:14px">Or import any broker's CSV (beta)</label><input type="file" accept=".csv,text/csv" onchange="genFile(this)">
+  <div class="mut" style="font-size:12px;margin-top:4px">Webull, Schwab, Fidelity, E*TRADE, tastytrade, Interactive Brokers and others: export your trade history as CSV, then match the columns.</div>`:`<div style="margin-top:14px">${proNote('Import a Robinhood report or any broker CSV')}</div>`}
   <div class="acts"><button class="btn p" onclick="previewImport()">Preview import</button>${hasUndoImport()?'<button class="btn" onclick="undoImport()">Undo last import</button>':''}</div><div id="imr" style="margin-top:8px"></div>
   <hr style="border:0;border-top:1px solid var(--bd);margin:18px 0">
   <b>Backup</b><div class="mut" style="font-size:12px">Save a backup file (to Files, iCloud Drive or email it to yourself), or copy it as text.${S.lastBackup?' Last backup: '+new Date(S.lastBackup).toLocaleDateString()+'.':''}</div>
@@ -643,6 +868,53 @@ function undoRestore(){
   S=r.data;loadErr='';if(save()){try{localStorage.removeItem(UNDO)}catch(e){}cur=null;closeSheet();showBar();render()}
 }
 // TEST COPY ONLY: sample trades matching the audit test cases (T1-T8) plus a past-expiration open trade.
+// ---- Plan sheet (only reachable when SELL.on) ----
+function planSheet(){
+  const pro=keyPro(),tl=trialLeft(),k=lic&&lic.key?lic.key:'';
+  sheet(`<h1>Your plan: ${pro?'Plus':tl>0?'Plus trial':'Free'}</h1>
+  ${!pro&&tl>0?`<div class="card" style="font-size:14px"><b>${tl} day${tl===1?'':'s'} of Plus left in your free trial.</b> No card needed. Subscribe any time to keep Plus; your trades stay either way.</div>`:''}
+  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Plus adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
+  <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
+  <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
+  <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>
+  <div class="mut" style="font-size:12px;margin-top:14px">${Number(SELL.devices)>0?'One key works on up to '+SELL.devices+' devices. ':''}Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
+}
+async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;$('#lkm').textContent=r.msg;if(r.ok)render()}
+// Remove key: on Polar, frees this device's slot first. If that can't be done, asks before removing anyway.
+async function freeSlot(){
+  if(!lic||!lic.key||!lic.act||SELL.provider==='gumroad')return true;
+  try{const r=await fetch(polarUrl('deactivate'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key:lic.key,organization_id:SELL.orgId,activation_id:lic.act})});return r.status===204||r.ok||r.status===404}catch(e){return false}
+}
+async function removeKey(){
+  const freed=await freeSlot();
+  if(!freed&&!confirm("Couldn't reach the license server, so this device still counts toward your key's device limit. Remove the key anyway?"))return;
+  if(freed&&lic&&lic.key&&SELL.provider==='gumroad'&&lic.counted&&Number(SELL.devices)>0)alert('Key removed. This device still counts toward your '+SELL.devices+'-device limit; email '+(SELL.support||'support')+' to free it.');
+  lic=null;saveLic();closeSheet();render()}
+if(SELL.on){recheck();if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}
+// ---- First run: welcome card and removable sample trades (ids start with "smp", so clearing never touches real trades) ----
+function sampleTrades(){
+  const T=(id,tk,ty,st,exp,qty,en,fe,dt,tm,sells,tags,setup)=>({id:'smp'+id,ticker:tk,type:ty,strike:st,exp,qty,entry:en,fees:fe,date:dt,time:tm,tags:tags||[],plan:0,notes:'',setup:setup||'',sells:sells.map((x,i)=>({id:'smp'+id+'s'+i,qty:x[0],price:x[1],date:x[2],fees:x[3]}))});
+  const base=[
+    T('1','AAPL','call',230,-1,2,1.5,1.3,-4,'09:45',[[2,2.25,-3,1.3]],[],'Breakout'),
+    T('2','TSLA','put',300,-1,5,0.8,3.25,-3,'13:10',[[5,0.35,-2,3.25]],['FOMO'],'Momentum'),
+    T('3','NVDA','call',190,6,10,1.0,6.5,-2,'10:05',[[4,1.5,-1,2.6],[6,0.7,0,3.9]],['Held too long'],'Pullback'),
+    T('4','SPY','call',600,20,10,2.0,6.5,-1,'11:30',[[3,3.0,0,1.95]],[],'Breakout'),
+    T('5','AMD','call',150,-8,3,0.5,1.95,-12,'14:20',[[3,0,-8,0]],['Chased'],'Momentum'),
+    T('6','META','put',580,-1,4,1.2,2.6,-4,'09:35',[[2,2.0,-3,1.3],[2,0,-1,0]],[],'Reversal'),
+    T('7','QQQ','call',520,0,1,1.0,0.65,0,'15:00',[[1,1.0,0,0.65]],['Revenge'],'Momentum'),
+    T('8','PLTR','call',60,-1,3,0.07,0,-2,'',[[3,0.1,-1,0]],[],'Pullback')];
+  const d0=new Date();d0.setHours(12,0,0,0);const at=n=>{const d=new Date(d0);d.setDate(d.getDate()+n);return ymd(d)};
+  base.forEach(t=>{t.exp=at(t.exp);t.date=at(t.date);t.sells.forEach(x=>x.date=at(x.date))});
+  return base;
+}
+const hasSample=()=>S.trades.some(t=>String(t.id).startsWith('smp'));
+function trySample(){if(S.trades.length)return;S.trades=sampleTrades();save();render()}
+function clearSample(){S.trades=S.trades.filter(t=>!String(t.id).startsWith('smp'));save();cur=null;render()}
+function welcomeCard(){return `<div class="card" style="padding:16px"><b style="font-size:18px">Welcome to TradeLeak</b><div class="mut" style="font-size:14px;margin-top:4px">Log each options trade, tag what went wrong, and see in dollars which habits cost you money.</div>
+  <ol style="margin:12px 0 0;padding-left:20px;font-size:14px;line-height:1.7"><li>Log a trade with the <b>+</b> button (about 20 seconds)</li><li>Tag any mistake: FOMO, Revenge, Chased...</li><li>Open <b>Stats</b> to see what each mistake cost</li></ol>
+  <div class="acts"><button class="btn p" onclick="tradeForm()">Log my first trade</button><button class="btn" onclick="dataSheet()">Import trades</button><button class="btn" onclick="trySample()">Try sample trades</button></div>
+  <div class="mut" style="font-size:12px;margin-top:10px">Your trades stay on this device. Sample trades can be cleared with one tap.</div></div>`}
+const sampleBar=()=>hasSample()?`<div class="card warn"><div class="row"><span style="font-size:14px"><b>These are sample trades.</b> Look around, then clear them and log your own.</span><button class="btn" onclick="clearSample()">Clear sample</button></div></div>`:'';
 function loadSample(){
   if(!DEV)return;
   if(S.trades.length&&!confirm('Replace the test data in this TEST COPY with sample trades?'))return;
