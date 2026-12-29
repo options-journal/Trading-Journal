@@ -5,6 +5,10 @@
 <title>TradeLeak</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="TradeLeak">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" content="#2563eb">
 <style>
 :root { --bg: #f4f5f7; --card: #fff; --tx: #14171c; --mut: #6b7280; --bd: #e3e6ea; --ac: #2563eb; --up: #0f9d58; --dn: #d93025; box-sizing: border-box; padding-top: env(safe-area-inset-top,0px); padding-bottom: env(safe-area-inset-bottom,0px); }
@@ -629,7 +633,7 @@ function home(){
   if(view==='cal')return calView();if(view==='stats')return statsView();
   const ap=a=>a.length?a.reduce((q,x)=>q+x.c.pct,0)/a.length:null,pf=n=>n==null?'–':(n>0?'+':'')+n.toFixed(1)+'%';
   return `<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}
-  ${sampleBar()}
+  ${sampleBar()}${a2hsCard()}
   <div class="grid">
    <div class="card"><div class="k">Realized P&L</div><div class="v ${cls(total)}">${money(total)}</div></div>
    <div class="card"><div class="k">Win rate (${closed.length} closed${even.length?', '+even.length+' even':''})</div><div class="v">${wr}</div></div>
@@ -882,7 +886,7 @@ function planSheet(){
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>
   <div class="mut" style="font-size:12px;margin-top:14px">${Number(SELL.devices)>0?'One key works on up to '+SELL.devices+' devices. ':''}Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
 }
-async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;if(r.ok){render();planSheet()}$('#lkm').textContent=r.msg}
+async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;if(r.ok){if(a2hsGet()==='later')a2hsSet('key');render();planSheet()}$('#lkm').textContent=r.msg}
 // Remove key: on Polar, frees this device's slot first. If that can't be done, asks before removing anyway.
 async function freeSlot(){
   if(!lic||!lic.key||!lic.act||SELL.provider==='gumroad')return true;
@@ -915,6 +919,23 @@ function sampleTrades(){
 const hasSample=()=>S.trades.some(t=>String(t.id).startsWith('smp'));
 function trySample(){if(S.trades.length)return;S.trades=sampleTrades();save();render()}
 function clearSample(){S.trades=S.trades.filter(t=>!String(t.id).startsWith('smp'));save();cur=null;render()}
+// Add to Home Screen card (paid copy only). Shown on first visit and once more after a key is accepted,
+// never when the app already runs from the home screen. State: none = show, 'later' = hidden, 'key' = show again, 'done' = never.
+const A2HS=K+'.a2hs';
+const a2hsGet=()=>{try{return localStorage.getItem(A2HS)||''}catch(e){return 'done'}};
+const a2hsSet=v=>{try{localStorage.setItem(A2HS,v)}catch(e){}};
+const isStandalone=()=>{try{return (typeof matchMedia==='function'&&matchMedia('(display-mode: standalone)').matches)||(typeof navigator!=='undefined'&&navigator.standalone===true)}catch(e){return false}};
+const deviceKind=()=>{const u=String((typeof navigator!=='undefined'&&navigator.userAgent)||'');return /iPhone|iPad|iPod/.test(u)||(/Macintosh/.test(u)&&typeof navigator!=='undefined'&&navigator.maxTouchPoints>1)?'ios':/Android/.test(u)?'android':'other'};
+function a2hsCard(){
+  if(!SELL.on||isStandalone())return '';
+  const st=a2hsGet();if(st!==''&&st!=='key')return '';
+  const d=deviceKind();
+  const ios=`<li><b>iPhone:</b> in Safari, tap the Share button, then <b>Add to Home Screen</b>.</li>`;
+  const and=`<li><b>Android:</b> in Chrome, tap the ⋮ menu, then <b>Install app</b> or <b>Add to Home screen</b>.</li>`;
+  const iosNote=`<div class="mut" style="font-size:13px;margin-top:6px">On iPhone, the home screen app keeps its own storage, separate from Safari. Add it first, then log trades and enter your key there. Already have trades here? Tap Import, then Copy backup, and paste it into Restore in the home screen app.</div>`;
+  return `<div class="card" id="a2hs" style="padding:14px"><b>Put TradeLeak on your home screen</b><div class="mut" style="font-size:13px;margin-top:4px">It opens like an app, and your trades are safer there: Safari can clear a website's saved data after about 7 days without a visit.</div><ul style="margin:8px 0 0;padding-left:20px;font-size:14px;line-height:1.5">${d==='android'?and:d==='ios'?ios:ios+and}</ul>${d==='android'?'':iosNote}<div class="acts"><button class="btn" onclick="a2hsHide()">Got it</button></div></div>`;
+}
+function a2hsHide(){a2hsSet(a2hsGet()==='key'?'done':'later');render()}
 function welcomeCard(){return `<div class="card" style="padding:16px"><b style="font-size:18px">Welcome to TradeLeak</b><div class="mut" style="font-size:14px;margin-top:4px">Log each options trade, tag what went wrong, and see in dollars which habits cost you money.</div>
   <ol style="margin:12px 0 0;padding-left:20px;font-size:14px;line-height:1.7"><li>Log a trade with the <b>+</b> button (about 20 seconds)</li><li>Tag any mistake: FOMO, Revenge, Chased...</li><li>Open <b>Stats</b> to see what each mistake cost</li></ol>
   <div class="acts"><button class="btn p" onclick="tradeForm()">Log my first trade</button><button class="btn" onclick="dataSheet()">Import trades</button><button class="btn" onclick="trySample()">Try sample trades</button></div>

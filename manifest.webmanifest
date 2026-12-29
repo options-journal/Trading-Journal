@@ -2,6 +2,7 @@
   "name": "TradeLeak",
   "short_name": "TradeLeak",
   "description": "Options trading journal that shows what your mistakes cost.",
+  "id": "./",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

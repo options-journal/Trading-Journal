@@ -30,7 +30,7 @@ function boot(storage, opts = {}) {
     console: { log() {}, warn() {} }, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, isNaN, parseInt, parseFloat, isFinite, setTimeout: () => {},
     localStorage: ls,
     document: { querySelector: get, getElementById: (id) => get('#' + id), createElement: () => makeEl(), body: { appendChild() {} }, execCommand: () => true, title: '' },
-    navigator: {}, location: opts.location, history: { replaceState() {} }, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
+    navigator: opts.navigator || {}, location: opts.location, history: { replaceState() {} }, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
     Blob: function () {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
   };
   vm.createContext(ctx);
@@ -447,6 +447,28 @@ async function sellTests() {
     await b.run('enterKey({disabled:false})');
     const m = b.els['#modal'].innerHTML;
     check('After key: plan screen says Plus, no trial banner, success message shown', m.includes('Your plan: Plus<') && !m.includes('left in your free trial') && b.els['#lkm'].textContent.includes('Plus is active') && b.app().includes('>Plus<'), m.slice(0, 160));
+  }
+  // Add to Home Screen card
+  {
+    const st = seed([]);
+    const b = boot(st, { script: ON, navigator: { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)' } });
+    b.run("view='trades';render()");
+    check('Home screen card: shown on first visit with iPhone steps and the storage note', b.app().includes('Put TradeLeak on your home screen') && b.app().includes('Add to Home Screen') && b.app().includes('keeps its own storage') && b.app().includes('7 days') && !b.app().includes('Install app'), '');
+    b.run('a2hsHide()');
+    check('Home screen card: Got it hides it', !b.app().includes('Put TradeLeak on your home screen') && st.get(KEY + '.a2hs') === 'later', '');
+    const b2 = boot(st, { script: ON, fetch: async (url) => ({ ok: true, status: 200, json: async () => (/\/activate$/.test(url) ? { id: 'a1', license_key: { status: 'granted' } } : { status: 'granted' }) }) });
+    b2.run("view='trades';render();planSheet();$('#lk').value='K'");
+    await b2.run('enterKey({disabled:false})');
+    check('Home screen card: shown again right after a key is accepted, then gone for good', b2.app().includes('Put TradeLeak on your home screen') && (b2.run('a2hsHide()'), st.get(KEY + '.a2hs') === 'done' && !b2.app().includes('Put TradeLeak on your home screen')), st.get(KEY + '.a2hs'));
+    const b3 = boot(seed([]), { script: ON, navigator: { userAgent: 'Mozilla/5.0 (Linux; Android 15)' } });
+    b3.run("view='trades';render()");
+    check('Home screen card: Android gets Chrome steps only', b3.app().includes('Install app') && !b3.app().includes('Share button'), '');
+    const b4 = boot(seed([]), { script: ON, navigator: { standalone: true, userAgent: 'iPhone' } });
+    b4.run("view='trades';render()");
+    check('Home screen card: hidden when already running from the home screen', !b4.app().includes('Put TradeLeak on your home screen'), '');
+    const b5 = boot(seed([]));
+    b5.run("view='trades';render()");
+    check('Home screen card: not shown when selling is off', !b5.app().includes('Put TradeLeak on your home screen'), '');
   }
   // Polar: request shape and 3-device cap
   {
