@@ -30,7 +30,7 @@ function boot(storage, opts = {}) {
     console: { log() {}, warn() {} }, Date: FakeDate, Math, JSON, Number, String, Array, Object, Set, isNaN, parseInt, parseFloat, isFinite, setTimeout: () => {},
     localStorage: ls,
     document: { querySelector: get, getElementById: (id) => get('#' + id), createElement: () => makeEl(), body: { appendChild() {} }, execCommand: () => true, title: '' },
-    navigator: {}, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: () => true, prompt: () => '', scrollTo() {},
+    navigator: {}, fetch: opts.fetch, alert: (m) => alerts.push(String(m)), confirm: opts.confirm || (() => true), prompt: () => '', scrollTo() {},
     Blob: function () {}, URL: { createObjectURL: () => 'blob:x', revokeObjectURL() {} },
   };
   vm.createContext(ctx);
@@ -272,7 +272,7 @@ async function sellTests() {
     check('Selling off: everything unlocked, no plan button, no license key written', b.run('isPro()') === true && !b.app().includes('planSheet()') && /This week<\/b>/.test(b.app()) && ![...st.keys()].some(k => k.endsWith('.license')), '');
     check('Selling off: saved journal untouched by loading', st.get(KEY) === before, '');
   }
-  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14}', 'trialDays:0}');
+  const ON = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
   const ONTRIAL = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'");
   const reply = (status, body) => async () => ({ ok: status >= 200 && status < 300, status, json: async () => body });
   // On, no key: Free
@@ -294,7 +294,8 @@ async function sellTests() {
   // Valid key -> Pro, stored separately
   {
     const st = seed(trades); const before = st.get(KEY);
-    const b = boot(st, { script: ON, fetch: reply(200, { status: 'granted', key: 'ABC-123' }) });
+    const polar = async (url, o) => /\/activate$/.test(url) ? { ok: true, status: 200, json: async () => ({ id: 'act-1', license_key: { status: 'granted' } }) } : { ok: true, status: 200, json: async () => ({ status: 'granted', key: 'ABC-123' }) };
+    const b = boot(st, { script: ON, fetch: polar });
     const r = await b.run("checkKey(' ABC-123 ')");
     b.run("view='stats';render()");
     check('Valid key: Pro unlocks full report and setups', r.ok === true && b.run('isPro()') === true && b.app().includes('% win</span><span>P&L') && !b.app().includes('See which setups make you money'), JSON.stringify(r));
@@ -378,14 +379,24 @@ async function sellTests() {
   }
   // Gumroad as the store
   {
-    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14}', 'trialDays:0}');
+    const GUM = SCRIPT.replace("const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:''", "const SELL={on:true,provider:'gumroad',orgId:'',gumroadProduct:'prod_test=='").replace('trialDays:14,', 'trialDays:0,');
     let seen = null;
     const P = (over) => ({ success: true, purchase: Object.assign({ refunded: false, chargebacked: false, disputed: false, subscription_ended_at: null, subscription_cancelled_at: null, subscription_failed_at: null }, over || {}) });
     const st = seed(trades); const before = st.get(KEY);
     const g1 = boot(st, { script: GUM, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => P() }; } });
     const r1 = await g1.run("checkKey('ABCD-1234')");
     check('Gumroad: active membership key unlocks Pro', r1.ok === true && g1.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(r1));
-    check('Gumroad: request posts product_id and key, does not count a use', seen && seen.url === 'https://api.gumroad.com/v2/licenses/verify' && seen.o.method === 'POST' && seen.o.body === 'product_id=prod_test%3D%3D&license_key=ABCD-1234&increment_uses_count=false', seen && seen.o.body);
+    check('Gumroad: first check on a device posts product_id and key and counts one use', seen && seen.url === 'https://api.gumroad.com/v2/licenses/verify' && seen.o.method === 'POST' && seen.o.body === 'product_id=prod_test%3D%3D&license_key=ABCD-1234&increment_uses_count=true', seen && seen.o.body);
+    await g1.run("checkKey('ABCD-1234')");
+    check('Gumroad: later checks on the same device do not count another use', seen.o.body.endsWith('increment_uses_count=false'), seen.o.body);
+    {
+      const st4 = seed(trades);
+      const g4 = boot(st4, { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => Object.assign(P(), { uses: 4 }) }) });
+      const r4 = await g4.run("checkKey('ABCD-1234')");
+      check('Gumroad: a 4th device is refused with the device-limit message', r4.ok === false && g4.run('isPro()') === false && /already on 3 devices/.test(r4.msg) && !st4.get(KEY + '.license'), JSON.stringify(r4));
+      const g3 = boot(seed(trades), { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => Object.assign(P(), { uses: 3 }) }) });
+      check('Gumroad: the 3rd device is allowed', (await g3.run("checkKey('ABCD-1234')")).ok === true, '');
+    }
     for (const [label, over] of [['cancelled', { subscription_cancelled_at: '2027-02-01T00:00:00Z' }], ['ended', { subscription_ended_at: '2027-02-01T00:00:00Z' }], ['failed to renew', { subscription_failed_at: '2027-02-01T00:00:00Z' }], ['refunded', { refunded: true }], ['charged back', { chargebacked: true }]]) {
       const g = boot(st, { script: GUM, fetch: async () => ({ ok: true, status: 200, json: async () => P(over) }) });
       const r = await g.run("checkKey('ABCD-1234')");
@@ -411,13 +422,51 @@ async function sellTests() {
     b2.run("view='stats';render()");
     check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Pro') && JSON.parse(st.get(KEY)).trades.length === 2, '');
   }
-  // Polar request shape
+  // Polar: request shape and 3-device cap
   {
-    let seen = null;
-    const b = boot(seed([]), { script: ON, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => ({ status: 'granted' }) }; } });
+    const calls = [];
+    let actReply = { status: 200, body: { id: 'act-9', license_key: { status: 'granted' } } };
+    const f = async (url, o) => { calls.push({ url, body: JSON.parse(o.body) }); const isAct = /\/activate$/.test(url), isDe = /\/deactivate$/.test(url); const r = isAct ? actReply : isDe ? { status: 204, body: null } : { status: 200, body: { status: 'granted' } }; return { ok: r.status >= 200 && r.status < 300, status: r.status, json: async () => r.body }; };
+    const st = seed([]);
+    const b = boot(st, { script: ON, fetch: f });
+    const r1 = await b.run("checkKey('KEY1')");
+    const a = calls[0];
+    check('Polar: first check activates this device with key, organization ID and a device label', r1.ok === true && a.url === 'https://api.polar.sh/v1/customer-portal/license-keys/activate' && a.body.key === 'KEY1' && a.body.organization_id === 'org-test' && typeof a.body.label === 'string' && a.body.label.length > 0, JSON.stringify(a));
+    check('Polar: activation id saved with the key', JSON.parse(st.get(KEY + '.license')).act === 'act-9', st.get(KEY + '.license'));
     await b.run("checkKey('KEY1')");
-    const body = seen && JSON.parse(seen.o.body);
-    check('Key check posts key + organization ID to Polar', seen && seen.url === 'https://api.polar.sh/v1/customer-portal/license-keys/validate' && seen.o.method === 'POST' && body.key === 'KEY1' && body.organization_id === 'org-test', '');
+    const v = calls[1];
+    check('Polar: later checks validate this device\'s activation', v.url === 'https://api.polar.sh/v1/customer-portal/license-keys/validate' && v.body.activation_id === 'act-9' && v.body.key === 'KEY1', JSON.stringify(v));
+    await b.run('removeKey()');
+    const d = calls[2];
+    check('Polar: Remove key frees this device\'s slot, then clears the key', d && d.url === 'https://api.polar.sh/v1/customer-portal/license-keys/deactivate' && d.body.activation_id === 'act-9' && !st.get(KEY + '.license'), JSON.stringify(d));
+    actReply = { status: 403, body: { error: 'NotPermitted', detail: 'License key activation limit reached' } };
+    const r4 = await b.run("checkKey('KEY1')");
+    check('Polar: a 4th device is refused (403) with a clear message and stays Free', r4.ok === false && b.run('isPro()') === false && /already on 3 devices/.test(r4.msg) && /Remove key/.test(r4.msg) && !st.get(KEY + '.license'), JSON.stringify(r4));
+  }
+  {
+    // Activation removed elsewhere (customer portal): validate 404 -> Free, and entering the key again re-activates
+    const st = seed([]); st.set(KEY + '.license', JSON.stringify({ key: 'K2', ok: true, act: 'gone', at: Date.now() }));
+    const urls = [];
+    const b = boot(st, { script: ON, fetch: async (url) => { urls.push(url); return /\/activate$/.test(url) ? { ok: true, status: 200, json: async () => ({ id: 'act-new', license_key: { status: 'granted' } }) } : { ok: false, status: 404, json: async () => ({ error: 'ResourceNotFound' }) }; } });
+    const r = await b.run("checkKey('K2')");
+    const r2 = await b.run("checkKey('K2')");
+    check('Polar: removed activation goes to Free, re-entering the key activates again', r.ok === false && r2.ok === true && /\/activate$/.test(urls[1]) && JSON.parse(st.get(KEY + '.license')).act === 'act-new', JSON.stringify(urls));
+  }
+  {
+    // Remove key while offline asks first; saying no keeps the key
+    const st = seed([]); st.set(KEY + '.license', JSON.stringify({ key: 'K3', ok: true, act: 'a3', at: Date.now() }));
+    let asked = 0;
+    const b = boot(st, { script: ON, confirm: () => { asked++; return false; }, fetch: async () => { throw new Error('offline'); } });
+    await b.run('removeKey()');
+    check('Polar: Remove key offline asks first, and No keeps the key', asked === 1 && JSON.parse(st.get(KEY + '.license')).key === 'K3', String(asked));
+  }
+  {
+    // devices:0 turns the cap off: plain validate, no activation
+    let url = '';
+    const NOCAP = ON.replace('devices:3}', 'devices:0}');
+    const b = boot(seed([]), { script: NOCAP, fetch: async (u) => { url = u; return { ok: true, status: 200, json: async () => ({ status: 'granted' }) }; } });
+    const r = await b.run("checkKey('K4')");
+    check('Device cap off (devices:0): plain validate, no activation', r.ok === true && /\/validate$/.test(url), url);
   }
 }
 

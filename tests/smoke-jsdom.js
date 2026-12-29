@@ -3,12 +3,12 @@
 const fs = require('fs'); const { JSDOM, VirtualConsole } = require('jsdom');
 const file = process.argv[2]; let html = fs.readFileSync(file, 'utf8');
 const sellOn = process.argv[3] === 'sell';
-if (sellOn) html = html.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14}', 'trialDays:0}');
+if (sellOn) html = html.replace("const SELL={on:false,provider:'polar',orgId:''", "const SELL={on:true,provider:'polar',orgId:'org-test'").replace('trialDays:14,', 'trialDays:0,');
 const errors = []; const vc = new VirtualConsole();
 vc.on('jsdomError', (e) => errors.push('jsdomError: ' + (e.message || e))); vc.on('error', (e) => errors.push('console.error: ' + e));
 const dom = new JSDOM(html, { url: 'https://example.test/app/', runScripts: 'dangerously', pretendToBeVisual: true, virtualConsole: vc,
   beforeParse(w) { w.alert = (m) => errors.push('alert: ' + m); w.confirm = () => true; w.prompt = () => ''; w.scrollTo = () => {};
-    w.fetch = async (u, o) => ({ ok: true, status: 200, json: async () => ({ status: 'granted' }) }); } });
+    w.fetch = async (u, o) => ({ ok: true, status: 200, json: async () => (/\/activate$/.test(u) ? { id: 'act-1', license_key: { status: 'granted' } } : { status: 'granted' }) }); } });
 const w = dom.window, d = w.document; const res = [];
 const ok = (n, c) => res.push((c ? 'PASS ' : 'FAIL ') + n);
 const click = (sel, txt) => { const el = [...d.querySelectorAll(sel)].find((e) => !txt || e.textContent.trim().includes(txt)); if (!el) throw new Error('no element ' + sel + ' ' + (txt || '')); el.click(); };

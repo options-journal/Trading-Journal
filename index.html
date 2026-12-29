@@ -90,7 +90,7 @@ const r2=n=>Math.round(n*100)/100;
 // ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
 // provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
-const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14};
+const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14,devices:3};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
@@ -106,17 +106,48 @@ function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localSt
 // Gumroad: a membership key is active unless the purchase was refunded or charged back, or the membership ended,
 // was cancelled or failed to renew (Gumroad sets those dates when access should stop, and clears them on renewal).
 const gumroadActive=j=>{const p=j&&j.purchase;return !!(j&&j.success&&p&&!p.refunded&&!p.chargebacked&&!p.disputed&&!p.subscription_ended_at&&!p.subscription_cancelled_at&&!p.subscription_failed_at)};
+// Device cap: each key works on up to SELL.devices devices (0 = no cap).
+// Polar: the app activates the key once per device and stores the activation id; Polar refuses past the limit set on the
+// License Keys benefit (Limit Activations). Remove key frees this device's slot. Rechecks validate that activation.
+// Gumroad: the first check on a device adds 1 to the key's use count; past the cap the key is refused. Gumroad has no
+// public way to free a slot, so the seller resets the Uses count on the sale when a customer changes devices.
+const polarUrl=what=>SELL.api.replace(/\/validate$/,'/'+what);
+const deviceLabel=()=>{const u=String((typeof navigator!=='undefined'&&navigator.userAgent)||'');const d=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows PC':'Browser';return d+', added '+new Date().toISOString().slice(0,10)};
+const capMsg=()=>`This key is already on ${SELL.devices} devices. On a device you no longer use, open Your plan and tap Remove key, then try again.${SELL.support?' Lost a device? Email '+SELL.support+'.':''}`;
 async function checkKey(key){
   key=String(key||'').trim();if(!key)return{ok:false,msg:'Enter your license key.'};
-  const gum=SELL.provider==='gumroad';
-  let res;try{res=gum
-    ?await fetch(SELL.gumroadApi,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded',Accept:'application/json'},body:'product_id='+encodeURIComponent(SELL.gumroadProduct)+'&license_key='+encodeURIComponent(key)+'&increment_uses_count=false'})
-    :await fetch(SELL.api,{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key,organization_id:SELL.orgId})})}
-  catch(e){return{ok:null,msg:"Couldn't reach the license server. Check your connection and try again."}}
-  let j=null;try{j=await res.json()}catch(e){}
-  if(gum&&res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Pro again."}}
-  if(res.ok&&j&&(gum?gumroadActive(j):j.status==='granted')){lic={key,ok:true,at:Date.now()};saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}}
-  if(res.status===404||res.status===422){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Pro again."}}
+  const gum=SELL.provider==='gumroad',cap=Number(SELL.devices)>0;
+  const same=!!(lic&&lic.key===key);
+  const post=(url,body,form)=>fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json',Accept:'application/json'},body});
+  const off={ok:null,msg:"Couldn't reach the license server. Check your connection and try again."};
+  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Pro again."}};
+  const good=extra=>{lic=Object.assign({key,ok:true,at:Date.now()},extra||{});saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}};
+  let res,j=null;
+  if(gum){
+    const count=cap&&!(same&&lic.counted);
+    try{res=await post(SELL.gumroadApi,'product_id='+encodeURIComponent(SELL.gumroadProduct)+'&license_key='+encodeURIComponent(key)+'&increment_uses_count='+(count?'true':'false'),true)}catch(e){return off}
+    try{j=await res.json()}catch(e){}
+    if(res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Pro again."}}
+    if(res.ok&&gumroadActive(j)){
+      if(count&&Number(j.uses)>SELL.devices)return{ok:false,msg:capMsg()};
+      return good(cap?{counted:true}:null)}
+    if(res.status===404||res.status===422)return dead();
+    return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+  }
+  // Polar
+  if(cap&&!(same&&lic.act)){
+    try{res=await post(polarUrl('activate'),JSON.stringify({key,organization_id:SELL.orgId,label:deviceLabel()}))}catch(e){return off}
+    try{j=await res.json()}catch(e){}
+    if(res.ok&&j&&j.id&&(!j.license_key||j.license_key.status==='granted'))return good({act:j.id});
+    if(res.status===403)return{ok:false,msg:"This key couldn't be added to this device. Either it's already on "+SELL.devices+" devices or its subscription has ended. "+capMsg().replace(/^[^.]*\. /,'')};
+    if(res.status===404||res.status===422)return dead();
+    return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
+  }
+  const body={key,organization_id:SELL.orgId};if(cap)body.activation_id=lic.act;
+  try{res=await post(SELL.api,JSON.stringify(body))}catch(e){return off}
+  try{j=await res.json()}catch(e){}
+  if(res.ok&&j&&j.status==='granted')return good(cap?{act:lic.act}:null);
+  if(res.status===404||res.status===422)return dead();
   return{ok:null,msg:'The license server had a problem. Try again in a minute.'};
 }
 // Re-checks a saved key every few days, so a cancelled subscription goes back to Free.
@@ -846,10 +877,19 @@ function planSheet(){
   <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
   <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>
-  <div class="mut" style="font-size:12px;margin-top:14px">Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
+  <div class="mut" style="font-size:12px;margin-top:14px">${Number(SELL.devices)>0?'One key works on up to '+SELL.devices+' devices. ':''}Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
 }
 async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;$('#lkm').textContent=r.msg;if(r.ok)render()}
-function removeKey(){lic=null;saveLic();closeSheet();render()}
+// Remove key: on Polar, frees this device's slot first. If that can't be done, asks before removing anyway.
+async function freeSlot(){
+  if(!lic||!lic.key||!lic.act||SELL.provider==='gumroad')return true;
+  try{const r=await fetch(polarUrl('deactivate'),{method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({key:lic.key,organization_id:SELL.orgId,activation_id:lic.act})});return r.status===204||r.ok||r.status===404}catch(e){return false}
+}
+async function removeKey(){
+  const freed=await freeSlot();
+  if(!freed&&!confirm("Couldn't reach the license server, so this device still counts toward your key's device limit. Remove the key anyway?"))return;
+  if(freed&&lic&&lic.key&&SELL.provider==='gumroad'&&lic.counted&&Number(SELL.devices)>0)alert('Key removed. This device still counts toward your '+SELL.devices+'-device limit; email '+(SELL.support||'support')+' to free it.');
+  lic=null;saveLic();closeSheet();render()}
 if(SELL.on){recheck();if(typeof navigator!=='undefined'&&'serviceWorker' in navigator&&location.protocol==='https:')navigator.serviceWorker.register('sw.js').catch(()=>{})}
 // ---- First run: welcome card and removable sample trades (ids start with "smp", so clearing never touches real trades) ----
 function sampleTrades(){
