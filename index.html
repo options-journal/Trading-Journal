@@ -422,7 +422,7 @@ function robinhoodToLines(text,skip){
   const h=rows[0].map(x=>x.trim().toLowerCase()),col=n=>h.indexOf(n);
   const ci={date:col('activity date'),desc:col('description'),code:col('trans code'),qty:col('quantity'),price:col('price'),amt:col('amount')};
   if(ci.date<0||ci.desc<0||ci.code<0||ci.qty<0)return{err:'This doesn\'t look like a Robinhood account activity report (it needs columns like Activity Date, Description, Trans Code and Quantity).'};
-  const out=[],sk={short:0,other:0};let opt=0;
+  const out=[],sk={short:0,exer:0,other:0};let opt=0;
   const skipped={days:new Set(),rows:0};
   rows.slice(1).reverse().forEach(r=>{
     const code=String(r[ci.code]||'').trim().toUpperCase(),desc=String(r[ci.desc]||'').replace(/\s+/g,' ').trim();
@@ -440,6 +440,7 @@ function robinhoodToLines(text,skip){
     if(code==='BTO'&&price>=0)L('BUY',price,isNaN(amt)?0:Math.max(0,r2(Math.abs(amt)-qty*price*100)),date,0);
     else if(code==='STC'&&price>=0)L('SELL',price,isNaN(amt)?0:Math.max(0,r2(qty*price*100-amt)),date,1);
     else if(code==='OEXP'){const d=date>exp?exp:date;L('SELL',0,0,d,2)}
+    else if(code==='OEXCS'||code==='OASGN')sk.exer++;
     else sk.other++;
   });
   out.forEach((x,i)=>x.i=i);out.sort((a,b)=>a.d.localeCompare(b.d)||a.i-b.i);
@@ -488,7 +489,7 @@ let genText='',genHead=[];
 function genFile(inp){
   if(!isPro()){planSheet();return}
   const f=inp.files&&inp.files[0];if(!f)return;const rd=new FileReader();
-  rd.onload=()=>{genText=String(rd.result||'');const rows=parseCSV(genText.replace(/^\uFEFF/,''));genHead=rows[0]||[];genMapUI()};
+  rd.onload=()=>{genText=String(rd.result||'');const rows=parseCSV(genText.replace(/^\uFEFF/,''));genHead=rows[0]||[];if(isRobinhoodCSV(genHead)){rhText=genText;rhSkip=true;rhRun();return}genMapUI()};
   rd.readAsText(f);inp.value='';
 }
 function genMapUI(){
@@ -515,13 +516,15 @@ function rhRun(){
 }
 function rhNote(r){
     const jd=journalDays().size;
-    $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>Robinhood report read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below (orders filled in pieces are merged into one trade).${r.skipped.days?' Skipped '+r.skipped.days+' day'+(r.skipped.days===1?'':'s')+' you already have in your journal.':''}${r.sk.short?' '+r.sk.short+' short-option row(s) skipped (selling options isn\'t supported yet).':''}${r.sk.other?' '+r.sk.other+' row(s) couldn\'t be read.':''}${jd?`<label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--tx)"><input type="checkbox" style="width:auto" ${rhSkip?'checked':''} onchange="rhSkip=this.checked;rhRun()"> Skip days already in my journal (recommended)</label>`:''} Check the preview, then confirm.</div>`);
+    $('#imr').insertAdjacentHTML('afterbegin',`<div class="card" style="font-size:13px"><b>Robinhood report read (beta).</b> ${r.lines.length} line${r.lines.length===1?'':'s'} ready below (orders filled in pieces are merged into one trade).${r.skipped.days?' Skipped '+r.skipped.days+' day'+(r.skipped.days===1?'':'s')+' you already have in your journal.':''}${r.sk.short?' '+r.sk.short+' short-option row(s) skipped (selling options isn\'t supported yet).':''}${r.sk.exer?' '+r.sk.exer+' exercised or assigned option(s) skipped: close those trades by hand with the price you got.':''}${r.sk.other?' '+r.sk.other+' row(s) couldn\'t be read.':''}${jd?`<label style="display:flex;gap:8px;align-items:center;margin:8px 0 0;color:var(--tx)"><input type="checkbox" style="width:auto" ${rhSkip?'checked':''} onchange="rhSkip=this.checked;rhRun()"> Skip days already in my journal (recommended)</label>`:''} Check the preview, then confirm.</div>`);
 }
+// A Robinhood account activity report has these columns; any other CSV goes to the column matcher.
+const isRobinhoodCSV=h=>{const l=h.map(x=>String(x).trim().toLowerCase());return l.includes('activity date')&&l.includes('trans code')};
 function rhFile(inp){
   if(!isPro()){planSheet();return}
   const f=inp.files&&inp.files[0];if(!f)return;
   const rd=new FileReader();
-  rd.onload=()=>{rhText=String(rd.result||'');rhSkip=true;rhRun()};
+  rd.onload=()=>{rhText=String(rd.result||'');const head=parseCSV(rhText.replace(/^\uFEFF/,''))[0]||[];if(head.length&&!isRobinhoodCSV(head)){genText=rhText;genHead=head;genMapUI();return}rhSkip=true;rhRun()};
   rd.readAsText(f);inp.value='';
 }
 function vsw(){return `<div class="vsw">${[['trades','Trades'],['cal','Calendar'],['stats','Stats']].map(([v,l])=>`<button class="tab ${view===v?'on':''}" onclick="view='${v}';render()">${l}</button>`).join('')}</div>`}
@@ -757,7 +760,7 @@ function dataSheet(){
   <textarea id="imp" rows="5" style="font-size:13px" oninput="impAllow=new Set();$('#imr').innerHTML=''" placeholder="BUY, NVDA, 237.5, CALL, 2026-10-05, 15, 0.84, 0.60, 2026-10-05"></textarea>
   <div class="mut" style="font-size:12px;margin-top:4px">Order: action, ticker, strike, call/put, expiration, contracts, price, fees, date, time (optional, ET like 09:54). Sells attach to the matching open trade. A TIME line adds an entry time to a buy you already imported.</div>
   ${isPro()?`<label style="margin-top:14px">Or import a Robinhood report (CSV, beta)</label><input type="file" accept=".csv,text/csv" onchange="rhFile(this)">
-  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Options buys, sells and expirations are imported. Stock trades and short options are skipped.</div>
+  <div class="mut" style="font-size:12px;margin-top:4px">In Robinhood: Account → Menu → Reports and statements → Reports → Generate new report. Pick the dates since your last import; most reports are ready in about 2 hours. Options buys, sells and expirations are imported. Stock trades and short options are skipped. Either file box works: TradeLeak spots a Robinhood report on its own.</div>
   <label style="margin-top:14px">Or import any broker's CSV (beta)</label><input type="file" accept=".csv,text/csv" onchange="genFile(this)">
   <div class="mut" style="font-size:12px;margin-top:4px">Webull, Schwab, Fidelity, E*TRADE, tastytrade, Interactive Brokers and others: export your trade history as CSV, then match the columns.</div>`:`<div style="margin-top:14px">${proNote('Import a Robinhood report or any broker CSV')}</div>`}
   <div class="acts"><button class="btn p" onclick="previewImport()">Preview import</button>${hasUndoImport()?'<button class="btn" onclick="undoImport()">Undo last import</button>':''}</div><div id="imr" style="margin-top:8px"></div>

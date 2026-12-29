@@ -470,6 +470,16 @@ async function sellTests() {
     b5.run("view='trades';render()");
     check('Home screen card: not shown when selling is off', !b5.app().includes('Put TradeLeak on your home screen'), '');
   }
+  // Robinhood report: exercised/assigned rows counted, and either file box recognizes the report
+  {
+    const b = boot(new Map());
+    const csv = ['"Activity Date","Process Date","Settle Date","Instrument","Description","Trans Code","Quantity","Price","Amount"',
+      '"11/21/2026","11/21/2026","11/24/2026","SPY","SPY 11/21/2026 Call $600.00","OEXCS","1","",""',
+      '"11/20/2026","11/20/2026","11/21/2026","SPY","SPY 11/21/2026 Call $600.00","BTO","1","$1.50","($150.04)"'].join('\n');
+    const r = b.run(`robinhoodToLines(${JSON.stringify(csv)}, null)`);
+    check('Robinhood report: exercised option counted separately, buy still read', r.lines.length === 1 && r.sk.exer === 1 && r.sk.other === 0, JSON.stringify(r.sk));
+    check('Robinhood report detected by its columns; other CSVs are not', b.run("isRobinhoodCSV(['Activity Date','Process Date','Trans Code'])") === true && b.run("isRobinhoodCSV(['Date','Action','Symbol'])") === false, '');
+  }
   // Polar: request shape and 3-device cap
   {
     const calls = [];
