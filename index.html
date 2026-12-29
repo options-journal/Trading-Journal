@@ -882,7 +882,7 @@ function planSheet(){
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>
   <div class="mut" style="font-size:12px;margin-top:14px">${Number(SELL.devices)>0?'One key works on up to '+SELL.devices+' devices. ':''}Your trades stay on this device and are never sent anywhere. Manage or cancel your subscription from the link in your receipt email.${SELL.support?' Questions: '+esc(SELL.support):''}</div>`);
 }
-async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;$('#lkm').textContent=r.msg;if(r.ok)render()}
+async function enterKey(btn){btn.disabled=true;$('#lkm').textContent='Checking...';const r=await checkKey($('#lk').value);btn.disabled=false;if(r.ok){render();planSheet()}$('#lkm').textContent=r.msg}
 // Remove key: on Polar, frees this device's slot first. If that can't be done, asks before removing anyway.
 async function freeSlot(){
   if(!lic||!lic.key||!lic.act||SELL.provider==='gumroad')return true;

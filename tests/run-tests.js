@@ -436,6 +436,18 @@ async function sellTests() {
     const c = boot(seed([]), { script: ON, location: { search: '', pathname: '/' } });
     check('Normal open: no plan screen popped up', !(c.els['#modal'] || { innerHTML: '' }).innerHTML.includes('Your plan:'), '');
   }
+  // Accepting a key on the plan screen switches the sheet and header to Plus right away
+  {
+    const st = seed([]);
+    const ONT = ON.replace('trialDays:0,', 'trialDays:14,');
+    const b = boot(st, { script: ONT, fetch: async (url) => ({ ok: true, status: 200, json: async () => (/\/activate$/.test(url) ? { id: 'a1', license_key: { status: 'granted' } } : { status: 'granted' }) }) });
+    b.run("view='trades';render();planSheet()");
+    check('Before key: plan screen shows the trial', b.els['#modal'].innerHTML.includes('Your plan: Plus trial'), '');
+    b.run("$('#lk').value='GOOD-KEY'");
+    await b.run('enterKey({disabled:false})');
+    const m = b.els['#modal'].innerHTML;
+    check('After key: plan screen says Plus, no trial banner, success message shown', m.includes('Your plan: Plus<') && !m.includes('left in your free trial') && b.els['#lkm'].textContent.includes('Plus is active') && b.app().includes('>Plus<'), m.slice(0, 160));
+  }
   // Polar: request shape and 3-device cap
   {
     const calls = [];
