@@ -87,21 +87,21 @@ const fd=d=>d?new Date(d+'T00:00').toLocaleDateString(undefined,{month:'short',d
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
 const ID_RE=/^[A-Za-z0-9_-]{1,40}$/,DATE_RE=/^\d{4}-\d\d-\d\d$/;
 const r2=n=>Math.round(n*100)/100;
-// ---- SELLING SWITCH: Free vs Pro. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
+// ---- SELLING SWITCH: Free vs Plus. SELL.on=false (your own copy): every feature unlocked, nothing new shown, no network calls.
 // The paid copy sets on:true plus the Polar organization ID and checkout link. The license lives under its own key, never inside the journal.
 // provider: 'polar' (needs orgId) or 'gumroad' (needs gumroadProduct, the product ID shown in Gumroad's License key block).
 const SELL={on:false,provider:'polar',orgId:'',gumroadProduct:'',checkout:'',support:'optionsjournalco@gmail.com',site:'',api:'https://api.polar.sh/v1/customer-portal/license-keys/validate',gumroadApi:'https://api.gumroad.com/v2/licenses/verify',recheckDays:3,offlineDays:14,trialDays:14,devices:3};
 const LIC=K+'.license';
 let lic=null;try{lic=JSON.parse(localStorage.getItem(LIC)||'null')}catch(e){lic=null}
 if(!lic||typeof lic!=='object')lic=null;
-// Built-in Pro trial: every new install gets trialDays of Pro with no card. Starts the first time the app opens with selling on.
+// Built-in Plus trial: every new install gets trialDays of Plus with no card. Starts the first time the app opens with selling on.
 const TRIAL=K+'.trial';
 let trialAt=0;if(SELL.on&&SELL.trialDays>0){try{trialAt=Number(localStorage.getItem(TRIAL))||0;if(!trialAt){trialAt=Date.now();localStorage.setItem(TRIAL,String(trialAt))}}catch(e){trialAt=0}}
 const trialLeft=()=>trialAt?Math.max(0,Math.ceil((trialAt+SELL.trialDays*864e5-Date.now())/864e5)):0;
 const keyPro=()=>!!(lic&&lic.ok&&Date.now()-(Number(lic.at)||0)<SELL.offlineDays*864e5);
 const isPro=()=>!SELL.on||keyPro()||trialLeft()>0;
 function saveLic(){try{lic?localStorage.setItem(LIC,JSON.stringify(lic)):localStorage.removeItem(LIC)}catch(e){}}
-// Asks Polar whether a key is active. 200 + granted = Pro. 404/422 = not active (Polar revokes the key when a subscription ends).
+// Asks Polar whether a key is active. 200 + granted = Plus. 404/422 = not active (Polar revokes the key when a subscription ends).
 // Network trouble or a server error keeps the last answer, so being offline never locks a paying user out (for up to offlineDays).
 // Gumroad: a membership key is active unless the purchase was refunded or charged back, or the membership ended,
 // was cancelled or failed to renew (Gumroad sets those dates when access should stop, and clears them on renewal).
@@ -120,14 +120,14 @@ async function checkKey(key){
   const same=!!(lic&&lic.key===key);
   const post=(url,body,form)=>fetch(url,{method:'POST',headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json',Accept:'application/json'},body});
   const off={ok:null,msg:"Couldn't reach the license server. Check your connection and try again."};
-  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Pro again."}};
-  const good=extra=>{lic=Object.assign({key,ok:true,at:Date.now()},extra||{});saveLic();return{ok:true,msg:'Pro is active. Thanks for subscribing!'}};
+  const dead=()=>{lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key isn't active. If your subscription ended, renew it to unlock Plus again."}};
+  const good=extra=>{lic=Object.assign({key,ok:true,at:Date.now()},extra||{});saveLic();return{ok:true,msg:'Plus is active. Thanks for subscribing!'}};
   let res,j=null;
   if(gum){
     const count=cap&&!(same&&lic.counted);
     try{res=await post(SELL.gumroadApi,'product_id='+encodeURIComponent(SELL.gumroadProduct)+'&license_key='+encodeURIComponent(key)+'&increment_uses_count='+(count?'true':'false'),true)}catch(e){return off}
     try{j=await res.json()}catch(e){}
-    if(res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Pro again."}}
+    if(res.ok&&j&&j.success&&!gumroadActive(j)){lic={key,ok:false,at:Date.now()};saveLic();return{ok:false,msg:"That key's subscription has ended. Renew it to unlock Plus again."}}
     if(res.ok&&gumroadActive(j)){
       if(count&&Number(j.uses)>SELL.devices)return{ok:false,msg:capMsg()};
       return good(cap?{counted:true}:null)}
@@ -152,8 +152,8 @@ async function checkKey(key){
 }
 // Re-checks a saved key every few days, so a cancelled subscription goes back to Free.
 async function recheck(){if(!SELL.on||!lic||!lic.key||Date.now()-(Number(lic.at)||0)<SELL.recheckDays*864e5)return;const was=isPro();await checkKey(lic.key);if(isPro()!==was)render()}
-const proNote=what=>`<div class="card"><div class="row"><span><b>${what}</b><br><span class="mut" style="font-size:13px">Part of TradeLeak Pro.</span></span><button class="btn p" onclick="planSheet()">See Pro</button></div></div>`;
-const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${keyPro()?'Pro':trialLeft()>0?'Pro trial':'Free'}</button>`:'';
+const proNote=what=>`<div class="card"><div class="row"><span><b>${what}</b><br><span class="mut" style="font-size:13px">Part of TradeLeak Plus.</span></span><button class="btn p" onclick="planSheet()">See Plus</button></div></div>`;
+const planBtn=()=>SELL.on?`<button class="btn" onclick="planSheet()">${keyPro()?'Plus':trialLeft()>0?'Plus trial':'Free'}</button>`:'';
 // Checks and cleans a data object. strict=true (restore): refuse if any trade is bad. strict=false (load): keep going, repair structure.
 function normalize(o,strict){
   const errs=[];
@@ -310,7 +310,7 @@ async function shareCard(){
   try{const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),10000)}
   catch(e){alert('This browser could not save the picture.')}
 }
-// ---- Performance: equity curve (Free) plus profit factor, expectancy, drawdown, streaks and breakdowns (Pro) ----
+// ---- Performance: equity curve (Free) plus profit factor, expectancy, drawdown, streaks and breakdowns (Plus) ----
 const dayDiff=(a,b)=>Math.round((new Date(b+'T12:00')-new Date(a+'T12:00'))/864e5);
 function perfStats(cl){
   const a=cl.filter(x=>closeDate(x.t)).slice().sort((u,w)=>closeDate(u.t).localeCompare(closeDate(w.t)));
@@ -352,13 +352,13 @@ function perfSec(cl,card){
     +`<div class="sec">By ticker <span class="mut" style="font-weight:400;font-size:12px">(${tks.length>6?'best 3 and worst 3':'best first'})</span></div>${tkShow.map(o=>card(esc(o.t),o.a)).join('')}`
     +(wd.length?`<div class="sec">By weekday <span class="mut" style="font-weight:400;font-size:12px">(entry day)</span></div>${wd.map(o=>card(o.l,o.a)).join('')}`:'');
 }
-// ---- Free plan: Calendar and Stats are Pro. Free sees what it's missing, with this month's mistake total as the hook.
+// ---- Free plan: Calendar and Stats are Plus. Free sees what it's missing, with this month's mistake total as the hook.
 function proPage(v){
   const hdr=`<h1>TradeLeak <span style="display:flex;gap:6px">${planBtn()}<button class="btn" onclick="dataSheet()">Import</button><button class="btn" onclick="exportCSV()">CSV</button></span></h1>${vsw()}`;
   const m=mistakeCost('month');
   const hook=m.total>0?`<div class="card"><div class="k">This month your tagged mistakes cost you about</div><div class="v dn" style="font-size:28px">${money(m.total)}</div><div class="acts" style="margin-top:8px"><button class="btn" onclick="costRange='month';shareCard()">Share as picture</button></div></div>`:'';
   const what=v==='cal'?['A calendar of green and red days','A daily journal: notes, mood and whether you followed your plan','Red flags on days you broke a rule']:['Which mistake costs you the most, this week, month and all time','Equity curve, profit factor, drawdown and streaks','Results by setup, time of day, days to expiration, ticker and weekday','Daily loss and trade limits with a warning before you trade'];
-  return hdr+hook+`<div class="card"><b style="font-size:18px">${v==='cal'?'Calendar':'Stats'} is part of TradeLeak Pro</b><ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.7">${what.map(x=>`<li>${x}</li>`).join('')}</ul><div class="acts"><button class="btn p" onclick="planSheet()">See Pro</button></div><div class="mut" style="font-size:12px;margin-top:8px">Every trade you log on Free stays yours, and Pro shows all of it the moment you upgrade.</div></div>`;
+  return hdr+hook+`<div class="card"><b style="font-size:18px">${v==='cal'?'Calendar':'Stats'} is part of TradeLeak Plus</b><ul style="margin:10px 0 0;padding-left:20px;font-size:14px;line-height:1.7">${what.map(x=>`<li>${x}</li>`).join('')}</ul><div class="acts"><button class="btn p" onclick="planSheet()">See Plus</button></div><div class="mut" style="font-size:12px;margin-top:8px">Every trade you log on Free stays yours, and Plus shows all of it the moment you upgrade.</div></div>`;
 }
 function setupSec(cl,card){
   if(!isPro())return `<div class="sec">By setup</div>${proNote('See which setups make you money')}`;
@@ -871,9 +871,9 @@ function undoRestore(){
 // ---- Plan sheet (only reachable when SELL.on) ----
 function planSheet(){
   const pro=keyPro(),tl=trialLeft(),k=lic&&lic.key?lic.key:'';
-  sheet(`<h1>Your plan: ${pro?'Pro':tl>0?'Pro trial':'Free'}</h1>
-  ${!pro&&tl>0?`<div class="card" style="font-size:14px"><b>${tl} day${tl===1?'':'s'} of Pro left in your free trial.</b> No card needed. Subscribe any time to keep Pro; your trades stay either way.</div>`:''}
-  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Pro adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
+  sheet(`<h1>Your plan: ${pro?'Plus':tl>0?'Plus trial':'Free'}</h1>
+  ${!pro&&tl>0?`<div class="card" style="font-size:14px"><b>${tl} day${tl===1?'':'s'} of Plus left in your free trial.</b> No card needed. Subscribe any time to keep Plus; your trades stay either way.</div>`:''}
+  ${pro?`<div class="mut" style="font-size:13px">Every feature is unlocked.${k?' Key ending '+esc(k.slice(-4))+'.':''}</div>`:`<div class="mut" style="font-size:13px">Free keeps every trade you log, your P&L and win rate, mistake tags and backups. Plus adds the calendar and daily journal, full stats with what each mistake costs, Robinhood and any-broker import, daily limits and the weekly card.</div>${/^https:\/\//.test(SELL.checkout)?`<div class="acts"><a class="btn p" href="${esc(SELL.checkout)}" target="_blank" rel="noopener" style="text-decoration:none">Start free trial</a></div>`:''}`}
   <label>License key (in your receipt email)</label><input id="lk" value="${esc(k)}" autocapitalize="off" autocomplete="off" spellcheck="false">
   <div class="acts"><button class="btn p" onclick="enterKey(this)">Check key</button>${k?'<button class="btn" onclick="removeKey()">Remove key</button>':''}<button class="btn" onclick="closeSheet()">Close</button></div>
   <div id="lkm" class="mut" style="font-size:13px;margin-top:8px"></div>

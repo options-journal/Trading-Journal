@@ -259,7 +259,7 @@ if (html.includes('function mistakeCost')) {
   check('Weekly card hidden when no trades this week', !/This week<\/b>/.test(b.app()), '');
 }
 
-// ---- Selling switch (Free vs Pro). Off by default: the owner's copy must behave exactly as before. ----
+// ---- Selling switch (Free vs Plus). Off by default: the owner's copy must behave exactly as before. ----
 async function sellTests() {
   if (!html.includes('const SELL={on:false')) return;
   const S3 = (id, pnlSell, tags, date) => T({ id, qty: 1, entry: 1, fees: 0, tags, date: date || '2026-11-24', sells: [{ id: id + 's', qty: 1, price: 1 + pnlSell / 100, fees: 0, date: date || '2026-11-24' }] });
@@ -285,25 +285,25 @@ async function sellTests() {
     b.run('dataSheet()'); const data = b.els['#modal'].innerHTML;
     check('Selling on, no key: Free plan button shown', b.run('isPro()') === false && home.includes('planSheet()') && home.includes('>Free<'), '');
     check('Free: weekly card and daily-limit card hidden', !/This week<\/b>/.test(home) && !/Daily limit reached/.test(home), '');
-    check('Free: Stats is a Pro page with this month\'s mistake total as the hook', stats.includes('Stats is part of TradeLeak Pro') && stats.includes('This month your tagged mistakes cost you about') && !stats.includes('Time of day') && !stats.includes('% win</span><span>P&L'), '');
-    b.run("view='cal';render()"); check('Free: Calendar is a Pro page', b.app().includes('Calendar is part of TradeLeak Pro') && !b.app().includes('class="day'), '');
+    check('Free: Stats is a Plus page with this month\'s mistake total as the hook', stats.includes('Stats is part of TradeLeak Plus') && stats.includes('This month your tagged mistakes cost you about') && !stats.includes('Time of day') && !stats.includes('% win</span><span>P&L'), '');
+    b.run("view='cal';render()"); check('Free: Calendar is a Plus page', b.app().includes('Calendar is part of TradeLeak Plus') && !b.app().includes('class="day'), '');
     check('Free: Robinhood import locked, paste import and backup still there', !data.includes('rhFile(this)') && data.includes('Import a Robinhood report') && data.includes('downloadBackup()') && data.includes('previewImport()'), '');
     b.run("S.trades.push({id:'n1',ticker:'NEW',type:'call',strike:5,exp:'2026-12-19',qty:1,entry:1,fees:0,sells:[],date:'2026-11-27',tags:[],notes:'',plan:0});save()");
     check('Free: logging trades still saves to the journal', JSON.parse(st.get(KEY)).trades.length === 3 && st.get(KEY) !== before, '');
   }
-  // Valid key -> Pro, stored separately
+  // Valid key -> Plus, stored separately
   {
     const st = seed(trades); const before = st.get(KEY);
     const polar = async (url, o) => /\/activate$/.test(url) ? { ok: true, status: 200, json: async () => ({ id: 'act-1', license_key: { status: 'granted' } }) } : { ok: true, status: 200, json: async () => ({ status: 'granted', key: 'ABC-123' }) };
     const b = boot(st, { script: ON, fetch: polar });
     const r = await b.run("checkKey(' ABC-123 ')");
     b.run("view='stats';render()");
-    check('Valid key: Pro unlocks full report and setups', r.ok === true && b.run('isPro()') === true && b.app().includes('% win</span><span>P&L') && !b.app().includes('See which setups make you money'), JSON.stringify(r));
+    check('Valid key: Plus unlocks full report and setups', r.ok === true && b.run('isPro()') === true && b.app().includes('% win</span><span>P&L') && !b.app().includes('See which setups make you money'), JSON.stringify(r));
     check('Valid key: license saved under its own key, journal untouched', JSON.parse(st.get(KEY + '.license')).key === 'ABC-123' && st.get(KEY) === before, '');
-    // Offline later: stays Pro
+    // Offline later: stays Plus
     const b2 = boot(st, { script: ON, fetch: async () => { throw new Error('offline'); } });
     const r2 = await b2.run("checkKey('ABC-123')");
-    check('Offline check keeps Pro', r2.ok === null && b2.run('isPro()') === true, JSON.stringify(r2));
+    check('Offline check keeps Plus', r2.ok === null && b2.run('isPro()') === true, JSON.stringify(r2));
     // Subscription ended: Polar answers 404
     const b3 = boot(st, { script: ON, fetch: reply(404, { detail: 'Not found' }) });
     const r3 = await b3.run("checkKey('ABC-123')");
@@ -342,7 +342,7 @@ async function sellTests() {
     check('Performance on Stats: equity curve, DTE, ticker and weekday sections', b.app().includes('Equity curve') && b.app().includes('<polyline') && b.app().includes('By days to expiration') && b.app().includes('0DTE') && b.app().includes('3-7 days') && b.app().includes('By ticker') && b.app().includes('By weekday'), '');
     const f = boot(seed([P('a', '2026-11-16', 100), P('b', '2026-11-17', -50)]), { script: ON });
     f.run("view='stats';render()");
-    check('Free: advanced performance locked with Stats', !f.app().includes('<polyline') && f.app().includes('Stats is part of TradeLeak Pro'), '');
+    check('Free: advanced performance locked with Stats', !f.app().includes('<polyline') && f.app().includes('Stats is part of TradeLeak Plus'), '');
   }
   // First run: welcome card and sample trades
   {
@@ -385,7 +385,7 @@ async function sellTests() {
     const st = seed(trades); const before = st.get(KEY);
     const g1 = boot(st, { script: GUM, fetch: async (url, o) => { seen = { url, o }; return { ok: true, status: 200, json: async () => P() }; } });
     const r1 = await g1.run("checkKey('ABCD-1234')");
-    check('Gumroad: active membership key unlocks Pro', r1.ok === true && g1.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(r1));
+    check('Gumroad: active membership key unlocks Plus', r1.ok === true && g1.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(r1));
     check('Gumroad: first check on a device posts product_id and key and counts one use', seen && seen.url === 'https://api.gumroad.com/v2/licenses/verify' && seen.o.method === 'POST' && seen.o.body === 'product_id=prod_test%3D%3D&license_key=ABCD-1234&increment_uses_count=true', seen && seen.o.body);
     await g1.run("checkKey('ABCD-1234')");
     check('Gumroad: later checks on the same device do not count another use', seen.o.body.endsWith('increment_uses_count=false'), seen.o.body);
@@ -410,17 +410,17 @@ async function sellTests() {
     const rOff = await gOff.run("checkKey('ABCD-1234')");
     check('Gumroad: offline keeps the last good answer', rOff.ok === null && gOff.run('isPro()') === true && st.get(KEY) === before, JSON.stringify(rOff));
   }
-  // Built-in 14-day Pro trial
+  // Built-in 14-day Plus trial
   {
     const st = seed(trades); const before = st.get(KEY);
     const b = boot(st, { script: ONTRIAL });
     b.run("view='stats';render()");
-    check('Trial: new install gets 14 days of Pro, no key', b.run('isPro()') === true && b.run('trialLeft()') === 14 && b.app().includes('Time of day') && b.app().includes('>Pro trial<'), String(b.run('trialLeft()')));
+    check('Trial: new install gets 14 days of Plus, no key', b.run('isPro()') === true && b.run('trialLeft()') === 14 && b.app().includes('Time of day') && b.app().includes('>Plus trial<'), String(b.run('trialLeft()')));
     check('Trial: start date saved under its own key, journal untouched', !!st.get(KEY + '.trial') && st.get(KEY) === before, '');
     st.set(KEY + '.trial', String(Date.UTC(2026, 9, 1)));
     const b2 = boot(st, { script: ONTRIAL });
     b2.run("view='stats';render()");
-    check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Pro') && JSON.parse(st.get(KEY)).trades.length === 2, '');
+    check('Trial ended: back to Free, trades kept', b2.run('isPro()') === false && b2.app().includes('Stats is part of TradeLeak Plus') && JSON.parse(st.get(KEY)).trades.length === 2, '');
   }
   // Polar: request shape and 3-device cap
   {
